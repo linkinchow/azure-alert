@@ -34,10 +34,10 @@ containerserviceeventresources
     'severity', case(evKind in ('OutOfSupport', 'EOLSoon'), 'Warning', evKind == 'UpgradeNotSucceeded' and upStatus !~ 'Skipped', 'Warning', 'Informational'),
     'status', 'New',
     'initiator', 'Platform',
-    'title', strcat(clusterName, '：', case(src == 'EOLNotification', strcat('Kubernetes ', k8sVersion, iff(descr == 'KubernetesVersionOutOfSupport', ' 已超出支持期', ' 即将结束支持')), strcat(upTypeCn, ' ', stCn, iff(isempty(upStatusCn), '', strcat('（', upStatusCn, '）'))))),
+    'title', strcat(clusterName, '：', case(src == 'EOLNotification', strcat('Kubernetes ', k8sVersion, iff(descr == 'KubernetesVersionOutOfSupport', ' 已超出支持期', ' 即将结束支持')), strcat(upTypeCn, ' ', stCn, iff(isempty(upStatusCn) or upStatusCn == stCn, '', strcat('（', upStatusCn, '）'))))),
     'summary', case(
         src == 'EOLNotification', strcat('Kubernetes ', k8sVersion, ' 的支持结束日期为 ', substring(eolDate, 0, 10), '，请规划升级。'),
-        isnotempty(err), strcat(upTypeCn, ' ', stCn, iff(isempty(upStatusCn), '', strcat('（', upStatusCn, '）')), '：', err),
+        isnotempty(err), strcat(upTypeCn, ' ', stCn, iff(isempty(upStatusCn) or upStatusCn == stCn, '', strcat('（', upStatusCn, '）')), '：', err),
         strcat(upTypeCn, ' ', stCn, '。')),
     'time', pack('eventTime', iff(src != 'EOLNotification' and isnotnull(sched) and sched > datetime(2000-01-01), sched, lu), 'lastUpdateTime', lu),
     'resource', pack('id', cluster, 'type', 'microsoft.containerservice/managedclusters', 'name', clusterName, 'subscriptionId', subId, 'subscriptionName', subName, 'resourceGroup', rg),
