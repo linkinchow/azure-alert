@@ -492,9 +492,9 @@
             },
             "Rs_note": {
               "type": "Compose",
-              "inputs": "@if(and(outputs('Rs_send'), not(outputs('Rs_in_burst'))), concat('**重复提醒**：上次提醒（', convertTimeZone(outputs('Rs_prev')?['lastSent'], 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '）以来又发生 ', string(add(outputs('Rs_skipped'), 1)), ' 次；首次出现 ', convertTimeZone(outputs('Rs_first'), 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '，累计 ', string(outputs('Rs_total')), ' 次。同一告警之后', if(equals(outputs('Rs_interval'), 86400), '每天', if(equals(outputs('Rs_interval'), 604800), '每周', '每月')), '最多提醒一次。'), if(and(outputs('Rs_in_burst'), equals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), greater(int(parameters('repeatSuppression')?['burstCount']), 1)), concat('**提示**：同一告警 ', string(parameters('repeatSuppression')?['burstWindowHours']), ' 小时内已出现 ', string(outputs('Rs_total')), ' 次，之后改为每天最多提醒一次。'), ''))",
+              "inputs": "@if(and(outputs('Rs_send'), not(outputs('Rs_in_burst'))), concat('**重复提醒**：上次提醒（', convertTimeZone(outputs('Rs_prev')?['lastSent'], 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '）以来又', outputs('Rs_word')?['verb'], ' ', string(add(outputs('Rs_skipped'), 1)), ' 次；首次出现 ', convertTimeZone(outputs('Rs_first'), 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '，累计 ', string(outputs('Rs_total')), ' 次。同一', outputs('Rs_word')?['unit'], '之后', if(equals(outputs('Rs_interval'), 86400), '每天', if(equals(outputs('Rs_interval'), 604800), '每周', '每月')), '最多提醒一次。', if(greater(length(body('Rs_pending_lines')), 0), concat('\n**期间更新的实例（最新维护时间，北京时间）**：\n', join(body('Rs_pending_lines'), '\n')), '')), if(and(outputs('Rs_in_burst'), equals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), greater(int(parameters('repeatSuppression')?['burstCount']), 1)), concat('**提示**：同一', outputs('Rs_word')?['unit'], ' ', string(parameters('repeatSuppression')?['burstWindowHours']), ' 小时内已', outputs('Rs_word')?['verb'], ' ', string(outputs('Rs_total')), ' 次，之后改为每天最多提醒一次。'), ''))",
               "runAfter": {
-                "Rs_skipped": [
+                "Rs_pending_lines": [
                   "Succeeded"
                 ]
               }
@@ -522,7 +522,8 @@
                   "lastSeen": "@{outputs('Rs_now')}",
                   "lastSent": "@{if(outputs('Rs_send'), outputs('Rs_now'), outputs('Rs_prev')?['lastSent'])}",
                   "total": "@outputs('Rs_total')",
-                  "skipped": "@if(outputs('Rs_send'), 0, add(outputs('Rs_skipped'), 1))"
+                  "skipped": "@if(outputs('Rs_send'), 0, add(outputs('Rs_skipped'), 1))",
+                  "pending": "@{if(outputs('Rs_send'), '[]', string(outputs('Rs_pending')))}"
                 }
               },
               "runAfter": {
@@ -613,6 +614,78 @@
                   "Failed",
                   "TimedOut",
                   "Skipped"
+                ]
+              }
+            },
+            "Rs_word": {
+              "type": "Compose",
+              "inputs": "@if(startsWith(coalesce(items('For_each_event')?['category'], ''), 'ServiceHealth'), json('{\"unit\":\"公告\",\"verb\":\"更新\"}'), json('{\"unit\":\"告警\",\"verb\":\"发生\"}'))",
+              "runAfter": {
+                "Rs_skipped": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rs_item": {
+              "type": "Compose",
+              "inputs": {
+                "i": "@{items('For_each_event')?['details']?['instance']}",
+                "w": "@{coalesce(items('For_each_event')?['details']?['maintenanceWindow'], '')}"
+              },
+              "runAfter": {
+                "Rs_word": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rs_pending_prev": {
+              "type": "Compose",
+              "inputs": "@if(outputs('Rs_fresh'), json('[]'), json(coalesce(outputs('Rs_prev')?['pending'], '[]')))",
+              "runAfter": {
+                "Rs_has_item": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rs_pending_keep": {
+              "type": "Query",
+              "inputs": {
+                "from": "@outputs('Rs_pending_prev')",
+                "where": "@or(not(outputs('Rs_has_item')), not(equals(item()?['i'], outputs('Rs_item')?['i'])))"
+              },
+              "runAfter": {
+                "Rs_pending_prev": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rs_pending": {
+              "type": "Compose",
+              "inputs": "@if(outputs('Rs_has_item'), union(body('Rs_pending_keep'), createArray(outputs('Rs_item'))), body('Rs_pending_keep'))",
+              "runAfter": {
+                "Rs_pending_keep": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rs_pending_lines": {
+              "type": "Select",
+              "inputs": {
+                "from": "@outputs('Rs_pending')",
+                "select": "@concat('· ', item()?['i'], '：', if(empty(item()?['w']), '时间见门户', item()?['w']))"
+              },
+              "runAfter": {
+                "Rs_pending": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Rs_has_item": {
+              "type": "Compose",
+              "inputs": "@not(empty(items('For_each_event')?['details']?['instance']))",
+              "runAfter": {
+                "Rs_item": [
+                  "Succeeded"
                 ]
               }
             }

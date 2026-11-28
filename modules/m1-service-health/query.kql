@@ -16,10 +16,18 @@ servicehealthresources
     servicehealthresources
     | where type =~ 'microsoft.resourcehealth/events/impactedresources'
     | extend irTracking = tostring(split(tostring(split(id, '/events/')[1]), '/')[0])
-    | summarize irCount = count(), irList = make_set(strcat(tostring(properties.resourceGroup), '/', tostring(properties.resourceName)), 10) by irTracking
+    | summarize irCount = count(), irList = make_set(strcat(tostring(properties.resourceGroup), '/', tostring(properties.resourceName)), 50) by irTracking
   ) on $left.trackingId == $right.irTracking
 | extend services = extract_all(@'"ImpactedService":"([^"]+)"', impactAll), regions = extract_all(@'"ImpactedRegion":"([^"]+)"', impactAll)
 | extend summary = trim(@'\s+', replace_regex(replace_regex(replace_regex(replace_string(replace_string(summaryHtml, '&nbsp;', ' '), '&amp;', '&'), @'<(br|/p|/li|/h[1-6])[^>]*>', '\n'), @'<[^>]+>', ''), @'\n\s*\n+', '\n'))
+// Per-instance planned maintenance (e.g. MySQL Flexible Server): the text names one instance and a GMT window.
+| extend pmInst = iff(eventType == 'PlannedMaintenance', extract(@'[Ii]nstance\s+([A-Za-z0-9][A-Za-z0-9_.\-]*)\s+in\s', 1, summary), ''),
+    pmT1 = todatetime(extract(@'between\s+(\w{3},\s+\d{1,2}\s+\w{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT)\s+and\s+', 1, summary)),
+    pmT2 = todatetime(extract(@'between\s+\w{3},\s+\d{1,2}\s+\w{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT\s+and\s+(\w{3},\s+\d{1,2}\s+\w{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT)', 1, summary)),
+    pmResched = summary contains 'rescheduled'
+| extend pmWin = iff(isempty(pmInst) or isnull(pmT1), '', strcat(format_datetime(pmT1 + 8h, 'yyyy-MM-dd HH:mm'), '～',
+    iff(isnull(pmT2), '', iff(startofday(pmT1 + 8h) == startofday(pmT2 + 8h), format_datetime(pmT2 + 8h, 'HH:mm'), format_datetime(pmT2 + 8h, 'yyyy-MM-dd HH:mm'))),
+    iff(pmResched, '（改期）', '')))
 | extend updateType = case(status =~ 'Resolved', 'Resolved', tags contains 'PIR', 'PIR', isnotnull(mt) and mt <= now(), 'Mitigated', 'Active')
 | extend severity = case(level in~ ('Critical', 'Error'), 'Critical', level =~ 'Warning' or eventType == 'SecurityAdvisory', 'Warning', 'Informational')
 | extend eventId = strcat('sh:', trackingId, ':', substring(fp, 0, 16))
@@ -36,12 +44,14 @@ servicehealthresources
     'time', pack('eventTime', lu, 'impactStartTime', st),
     'impacted', pack('subscriptions', subs, 'services', set_union(services, dynamic([])), 'regions', set_union(regions, dynamic([])), 'resourceCount', irCount, 'resources', irList),
     'details', pack('trackingId', trackingId, 'eventType', eventType, 'eventSubType', subType, 'eventLevel', level, 'updateType', updateType,
-        'eventTags', tags, 'impactMitigationTime', mt, 'isEventSensitive', sensitive),
+        'eventTags', tags, 'impactMitigationTime', mt, 'isEventSensitive', sensitive, 'instance', pmInst, 'maintenanceWindow', pmWin),
     'display', pack_array(
+        pack('k', '本次实例', 'v', pmInst),
+        pack('k', '维护时间（北京时间）', 'v', pmWin),
         pack('k', '状态', 'v', case(updateType == 'Resolved', '已恢复', updateType == 'PIR', '事后复盘（PIR）', updateType == 'Mitigated' and eventType in ('HealthAdvisory', 'SecurityAdvisory', 'Billing'), '已过截止日期', updateType == 'Mitigated', '已缓解', eventType in ('HealthAdvisory', 'SecurityAdvisory', 'Billing'), '生效中', '进行中')),
         pack('k', '子类型', 'v', case(subType == 'Retirement', '退役通知', subType == 'PriceChanges', '价格变更', subType)),
         pack('k', '影响服务', 'v', strcat_array(set_union(services, dynamic([])), '、')),
-        pack('k', '受影响资源', 'v', iff(isnull(irCount) or irCount == 0, '', strcat(tostring(irCount), ' 个：', strcat_array(irList, '、'), iff(irCount > 10, ' 等', '')))),
+        pack('k', iff(isempty(pmInst), '受影响资源', '全部受影响资源（各实例维护时间不同）'), 'v', iff(isnull(irCount) or irCount == 0, '', strcat(tostring(irCount), ' 个：', strcat_array(irList, '、'), iff(irCount > 50, ' 等', '')))),
         pack('k', '影响开始（北京时间）', 'v', iff(st > datetime(2000-01-01), format_datetime(st + 8h, 'yyyy-MM-dd HH:mm'), '')),
         pack('k', '缓解 / 截止（北京时间）', 'v', iff(isnull(mt), '', format_datetime(mt + 8h, 'yyyy-MM-dd HH:mm')))),
     'links', pack('portal', strcat('https://app.azure.com/h/', trackingId)))

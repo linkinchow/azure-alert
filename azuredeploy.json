@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "4277761573053795669"
+      "templateHash": "8055247565530976834"
     }
   },
   "parameters": {
@@ -207,7 +207,7 @@
       "type": "object",
       "defaultValue": {},
       "metadata": {
-        "description": "Repeat suppression for push alerts (M3 / M7 by default): the same alert (resource + category + title) is sent at once (twice within 24 hours), then at most once a day for 7 days, once a week for 4 weeks, then once a month; it starts over after 3 days without an occurrence. Needs a storage account in the central resource group. Example: { \"enabled\": false } or { \"categories\": [\"ResourceHealth\"], \"quietDays\": 7 }. Only the fields given override the defaults."
+        "description": "Repeat suppression (M3 / M7 and M1 planned maintenance by default): the same alert (resource + category + title) is sent at once (twice within 24 hours), then at most once a day for 7 days, once a week for 4 weeks, then once a month; it starts over after 3 days without an occurrence. Needs a storage account in the central resource group. Example: { \"enabled\": false } or { \"categories\": [\"ResourceHealth\"], \"quietDays\": 7 }. Only the fields given override the defaults."
       }
     }
   },
@@ -272,7 +272,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "17446477599855326755"
+              "templateHash": "7378888716860040431"
             }
           },
           "parameters": {
@@ -346,7 +346,7 @@
               "type": "object",
               "defaultValue": {},
               "metadata": {
-                "description": "Repeat suppression: the same alert (resource + category + title) is sent at once, then at most once a day, then once a week, then once a month; it starts over after quietDays without an occurrence. State is kept in a storage table in this resource group. Fields (defaults): enabled (true), categories ([ResourceHealth, ActivityFailure]; category names or prefixes before the dot), burstCount (2, sent as usual within burstWindowHours, 24), dailyDays (7), weeklyWeeks (4), quietDays (3). Only the fields given override the defaults."
+                "description": "Repeat suppression: the same alert (resource + category + title) is sent at once, then at most once a day, then once a week, then once a month; it starts over after quietDays without an occurrence. State is kept in a storage table in this resource group. Fields (defaults): enabled (true), categories ([ResourceHealth, ActivityFailure, ServiceHealth.PlannedMaintenance]; category names or prefixes before the dot), burstCount (2, sent as usual within burstWindowHours, 24), dailyDays (7), weeklyWeeks (4), quietDays (3). Only the fields given override the defaults."
               }
             },
             "deployedAt": {
@@ -852,9 +852,9 @@
                         },
                         "Rs_note": {
                           "type": "Compose",
-                          "inputs": "@if(and(outputs('Rs_send'), not(outputs('Rs_in_burst'))), concat('**重复提醒**：上次提醒（', convertTimeZone(outputs('Rs_prev')?['lastSent'], 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '）以来又发生 ', string(add(outputs('Rs_skipped'), 1)), ' 次；首次出现 ', convertTimeZone(outputs('Rs_first'), 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '，累计 ', string(outputs('Rs_total')), ' 次。同一告警之后', if(equals(outputs('Rs_interval'), 86400), '每天', if(equals(outputs('Rs_interval'), 604800), '每周', '每月')), '最多提醒一次。'), if(and(outputs('Rs_in_burst'), equals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), greater(int(parameters('repeatSuppression')?['burstCount']), 1)), concat('**提示**：同一告警 ', string(parameters('repeatSuppression')?['burstWindowHours']), ' 小时内已出现 ', string(outputs('Rs_total')), ' 次，之后改为每天最多提醒一次。'), ''))",
+                          "inputs": "@if(and(outputs('Rs_send'), not(outputs('Rs_in_burst'))), concat('**重复提醒**：上次提醒（', convertTimeZone(outputs('Rs_prev')?['lastSent'], 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '）以来又', outputs('Rs_word')?['verb'], ' ', string(add(outputs('Rs_skipped'), 1)), ' 次；首次出现 ', convertTimeZone(outputs('Rs_first'), 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '，累计 ', string(outputs('Rs_total')), ' 次。同一', outputs('Rs_word')?['unit'], '之后', if(equals(outputs('Rs_interval'), 86400), '每天', if(equals(outputs('Rs_interval'), 604800), '每周', '每月')), '最多提醒一次。', if(greater(length(body('Rs_pending_lines')), 0), concat('\n**期间更新的实例（最新维护时间，北京时间）**：\n', join(body('Rs_pending_lines'), '\n')), '')), if(and(outputs('Rs_in_burst'), equals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), greater(int(parameters('repeatSuppression')?['burstCount']), 1)), concat('**提示**：同一', outputs('Rs_word')?['unit'], ' ', string(parameters('repeatSuppression')?['burstWindowHours']), ' 小时内已', outputs('Rs_word')?['verb'], ' ', string(outputs('Rs_total')), ' 次，之后改为每天最多提醒一次。'), ''))",
                           "runAfter": {
-                            "Rs_skipped": [
+                            "Rs_pending_lines": [
                               "Succeeded"
                             ]
                           }
@@ -882,7 +882,8 @@
                               "lastSeen": "@{outputs('Rs_now')}",
                               "lastSent": "@{if(outputs('Rs_send'), outputs('Rs_now'), outputs('Rs_prev')?['lastSent'])}",
                               "total": "@outputs('Rs_total')",
-                              "skipped": "@if(outputs('Rs_send'), 0, add(outputs('Rs_skipped'), 1))"
+                              "skipped": "@if(outputs('Rs_send'), 0, add(outputs('Rs_skipped'), 1))",
+                              "pending": "@{if(outputs('Rs_send'), '[]', string(outputs('Rs_pending')))}"
                             }
                           },
                           "runAfter": {
@@ -973,6 +974,78 @@
                               "Failed",
                               "TimedOut",
                               "Skipped"
+                            ]
+                          }
+                        },
+                        "Rs_word": {
+                          "type": "Compose",
+                          "inputs": "@if(startsWith(coalesce(items('For_each_event')?['category'], ''), 'ServiceHealth'), json('{\"unit\":\"公告\",\"verb\":\"更新\"}'), json('{\"unit\":\"告警\",\"verb\":\"发生\"}'))",
+                          "runAfter": {
+                            "Rs_skipped": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_item": {
+                          "type": "Compose",
+                          "inputs": {
+                            "i": "@{items('For_each_event')?['details']?['instance']}",
+                            "w": "@{coalesce(items('For_each_event')?['details']?['maintenanceWindow'], '')}"
+                          },
+                          "runAfter": {
+                            "Rs_word": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_pending_prev": {
+                          "type": "Compose",
+                          "inputs": "@if(outputs('Rs_fresh'), json('[]'), json(coalesce(outputs('Rs_prev')?['pending'], '[]')))",
+                          "runAfter": {
+                            "Rs_has_item": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_pending_keep": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@outputs('Rs_pending_prev')",
+                            "where": "@or(not(outputs('Rs_has_item')), not(equals(item()?['i'], outputs('Rs_item')?['i'])))"
+                          },
+                          "runAfter": {
+                            "Rs_pending_prev": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_pending": {
+                          "type": "Compose",
+                          "inputs": "@if(outputs('Rs_has_item'), union(body('Rs_pending_keep'), createArray(outputs('Rs_item'))), body('Rs_pending_keep'))",
+                          "runAfter": {
+                            "Rs_pending_keep": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_pending_lines": {
+                          "type": "Select",
+                          "inputs": {
+                            "from": "@outputs('Rs_pending')",
+                            "select": "@concat('· ', item()?['i'], '：', if(empty(item()?['w']), '时间见门户', item()?['w']))"
+                          },
+                          "runAfter": {
+                            "Rs_pending": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_has_item": {
+                          "type": "Compose",
+                          "inputs": "@not(empty(items('For_each_event')?['details']?['instance']))",
+                          "runAfter": {
+                            "Rs_item": [
+                              "Succeeded"
                             ]
                           }
                         }
@@ -1864,7 +1937,8 @@
               "enabled": true,
               "categories": [
                 "ResourceHealth",
-                "ActivityFailure"
+                "ActivityFailure",
+                "ServiceHealth.PlannedMaintenance"
               ],
               "burstCount": 2,
               "burstWindowHours": 24,
@@ -2583,7 +2657,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "2293638574473255101"
+              "templateHash": "4900506412106814504"
             }
           },
           "parameters": {
@@ -2651,7 +2725,7 @@
             }
           },
           "variables": {
-            "$fxv#0": "servicehealthresources\n| where type =~ 'microsoft.resourcehealth/events'\n| extend p = properties\n| extend lu = datetime(0001-01-01) + tolong(p.LastUpdateTime) * 1tick, st = datetime(0001-01-01) + tolong(p.ImpactStartTime) * 1tick, mtRaw = datetime(0001-01-01) + tolong(p.ImpactMitigationTime) * 1tick\n| where lu > ago(__LOOKBACK__)\n| extend eventType = tostring(p.EventType)\n| where eventType in (__EVENT_TYPES__)\n| extend trackingId = tostring(p.TrackingId), status = tostring(p.Status), level = tostring(p.EventLevel), subType = tostring(p.EventSubType), tags = tostring(p.EventTags),\n    mt = iff(mtRaw > datetime(2000-01-01), mtRaw, datetime(null)), evTitle = tostring(p.Title), summaryHtml = iff(strlen(tostring(p.Description)) > strlen(tostring(p.Summary)), tostring(p.Description), tostring(p.Summary)), impact = tostring(p.Impact),\n    sensitive = tostring(p.isEventSensitive)\n| extend fp = hash_sha256(strcat(status, '|', tags, '|', tostring(mt), '|', tostring(p.Description), '|', summaryHtml))\n| summarize subs = make_set(subscriptionId), lu = max(lu), titles = make_set(evTitle), summaries = make_set(summaryHtml), impacts = make_set(impact), sens = make_set(sensitive)\n    by trackingId, fp, eventType, status, level, subType, tags, st, mt\n| extend evTitle = tostring(titles[0]), summaryHtml = tostring(summaries[0]), impactAll = replace_string(strcat_array(impacts, ','), @'\\\\', @'\\'), sensitive = tostring(sens[0])\n| join kind=leftouter (\n    servicehealthresources\n    | where type =~ 'microsoft.resourcehealth/events/impactedresources'\n    | extend irTracking = tostring(split(tostring(split(id, '/events/')[1]), '/')[0])\n    | summarize irCount = count(), irList = make_set(strcat(tostring(properties.resourceGroup), '/', tostring(properties.resourceName)), 10) by irTracking\n  ) on $left.trackingId == $right.irTracking\n| extend services = extract_all(@'\"ImpactedService\":\"([^\"]+)\"', impactAll), regions = extract_all(@'\"ImpactedRegion\":\"([^\"]+)\"', impactAll)\n| extend summary = trim(@'\\s+', replace_regex(replace_regex(replace_regex(replace_string(replace_string(summaryHtml, '&nbsp;', ' '), '&amp;', '&'), @'<(br|/p|/li|/h[1-6])[^>]*>', '\\n'), @'<[^>]+>', ''), @'\\n\\s*\\n+', '\\n'))\n| extend updateType = case(status =~ 'Resolved', 'Resolved', tags contains 'PIR', 'PIR', isnotnull(mt) and mt <= now(), 'Mitigated', 'Active')\n| extend severity = case(level in~ ('Critical', 'Error'), 'Critical', level =~ 'Warning' or eventType == 'SecurityAdvisory', 'Warning', 'Informational')\n| extend eventId = strcat('sh:', trackingId, ':', substring(fp, 0, 16))\n| extend event = pack(\n    'schemaVersion', '1.0',\n    'eventId', eventId,\n    'source', pack('module', 'M1-ServiceHealth', 'channel', 'ARG', 'rawId', trackingId),\n    'category', strcat('ServiceHealth.', eventType),\n    'severity', severity,\n    'status', iff(status =~ 'Resolved', 'Resolved', 'Updated'),\n    'initiator', 'Platform',\n    'title', strcat(trackingId, ' ', trim(@'\\s+', evTitle)),\n    'summary', summary,\n    'time', pack('eventTime', lu, 'impactStartTime', st),\n    'impacted', pack('subscriptions', subs, 'services', set_union(services, dynamic([])), 'regions', set_union(regions, dynamic([])), 'resourceCount', irCount, 'resources', irList),\n    'details', pack('trackingId', trackingId, 'eventType', eventType, 'eventSubType', subType, 'eventLevel', level, 'updateType', updateType,\n        'eventTags', tags, 'impactMitigationTime', mt, 'isEventSensitive', sensitive),\n    'display', pack_array(\n        pack('k', '状态', 'v', case(updateType == 'Resolved', '已恢复', updateType == 'PIR', '事后复盘（PIR）', updateType == 'Mitigated' and eventType in ('HealthAdvisory', 'SecurityAdvisory', 'Billing'), '已过截止日期', updateType == 'Mitigated', '已缓解', eventType in ('HealthAdvisory', 'SecurityAdvisory', 'Billing'), '生效中', '进行中')),\n        pack('k', '子类型', 'v', case(subType == 'Retirement', '退役通知', subType == 'PriceChanges', '价格变更', subType)),\n        pack('k', '影响服务', 'v', strcat_array(set_union(services, dynamic([])), '、')),\n        pack('k', '受影响资源', 'v', iff(isnull(irCount) or irCount == 0, '', strcat(tostring(irCount), ' 个：', strcat_array(irList, '、'), iff(irCount > 10, ' 等', '')))),\n        pack('k', '影响开始（北京时间）', 'v', iff(st > datetime(2000-01-01), format_datetime(st + 8h, 'yyyy-MM-dd HH:mm'), '')),\n        pack('k', '缓解 / 截止（北京时间）', 'v', iff(isnull(mt), '', format_datetime(mt + 8h, 'yyyy-MM-dd HH:mm')))),\n    'links', pack('portal', strcat('https://app.azure.com/h/', trackingId)))\n| project eventId, event\n",
+            "$fxv#0": "servicehealthresources\n| where type =~ 'microsoft.resourcehealth/events'\n| extend p = properties\n| extend lu = datetime(0001-01-01) + tolong(p.LastUpdateTime) * 1tick, st = datetime(0001-01-01) + tolong(p.ImpactStartTime) * 1tick, mtRaw = datetime(0001-01-01) + tolong(p.ImpactMitigationTime) * 1tick\n| where lu > ago(__LOOKBACK__)\n| extend eventType = tostring(p.EventType)\n| where eventType in (__EVENT_TYPES__)\n| extend trackingId = tostring(p.TrackingId), status = tostring(p.Status), level = tostring(p.EventLevel), subType = tostring(p.EventSubType), tags = tostring(p.EventTags),\n    mt = iff(mtRaw > datetime(2000-01-01), mtRaw, datetime(null)), evTitle = tostring(p.Title), summaryHtml = iff(strlen(tostring(p.Description)) > strlen(tostring(p.Summary)), tostring(p.Description), tostring(p.Summary)), impact = tostring(p.Impact),\n    sensitive = tostring(p.isEventSensitive)\n| extend fp = hash_sha256(strcat(status, '|', tags, '|', tostring(mt), '|', tostring(p.Description), '|', summaryHtml))\n| summarize subs = make_set(subscriptionId), lu = max(lu), titles = make_set(evTitle), summaries = make_set(summaryHtml), impacts = make_set(impact), sens = make_set(sensitive)\n    by trackingId, fp, eventType, status, level, subType, tags, st, mt\n| extend evTitle = tostring(titles[0]), summaryHtml = tostring(summaries[0]), impactAll = replace_string(strcat_array(impacts, ','), @'\\\\', @'\\'), sensitive = tostring(sens[0])\n| join kind=leftouter (\n    servicehealthresources\n    | where type =~ 'microsoft.resourcehealth/events/impactedresources'\n    | extend irTracking = tostring(split(tostring(split(id, '/events/')[1]), '/')[0])\n    | summarize irCount = count(), irList = make_set(strcat(tostring(properties.resourceGroup), '/', tostring(properties.resourceName)), 50) by irTracking\n  ) on $left.trackingId == $right.irTracking\n| extend services = extract_all(@'\"ImpactedService\":\"([^\"]+)\"', impactAll), regions = extract_all(@'\"ImpactedRegion\":\"([^\"]+)\"', impactAll)\n| extend summary = trim(@'\\s+', replace_regex(replace_regex(replace_regex(replace_string(replace_string(summaryHtml, '&nbsp;', ' '), '&amp;', '&'), @'<(br|/p|/li|/h[1-6])[^>]*>', '\\n'), @'<[^>]+>', ''), @'\\n\\s*\\n+', '\\n'))\n// Per-instance planned maintenance (e.g. MySQL Flexible Server): the text names one instance and a GMT window.\n| extend pmInst = iff(eventType == 'PlannedMaintenance', extract(@'[Ii]nstance\\s+([A-Za-z0-9][A-Za-z0-9_.\\-]*)\\s+in\\s', 1, summary), ''),\n    pmT1 = todatetime(extract(@'between\\s+(\\w{3},\\s+\\d{1,2}\\s+\\w{3}\\s+\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\s+GMT)\\s+and\\s+', 1, summary)),\n    pmT2 = todatetime(extract(@'between\\s+\\w{3},\\s+\\d{1,2}\\s+\\w{3}\\s+\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\s+GMT\\s+and\\s+(\\w{3},\\s+\\d{1,2}\\s+\\w{3}\\s+\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\s+GMT)', 1, summary)),\n    pmResched = summary contains 'rescheduled'\n| extend pmWin = iff(isempty(pmInst) or isnull(pmT1), '', strcat(format_datetime(pmT1 + 8h, 'yyyy-MM-dd HH:mm'), '～',\n    iff(isnull(pmT2), '', iff(startofday(pmT1 + 8h) == startofday(pmT2 + 8h), format_datetime(pmT2 + 8h, 'HH:mm'), format_datetime(pmT2 + 8h, 'yyyy-MM-dd HH:mm'))),\n    iff(pmResched, '（改期）', '')))\n| extend updateType = case(status =~ 'Resolved', 'Resolved', tags contains 'PIR', 'PIR', isnotnull(mt) and mt <= now(), 'Mitigated', 'Active')\n| extend severity = case(level in~ ('Critical', 'Error'), 'Critical', level =~ 'Warning' or eventType == 'SecurityAdvisory', 'Warning', 'Informational')\n| extend eventId = strcat('sh:', trackingId, ':', substring(fp, 0, 16))\n| extend event = pack(\n    'schemaVersion', '1.0',\n    'eventId', eventId,\n    'source', pack('module', 'M1-ServiceHealth', 'channel', 'ARG', 'rawId', trackingId),\n    'category', strcat('ServiceHealth.', eventType),\n    'severity', severity,\n    'status', iff(status =~ 'Resolved', 'Resolved', 'Updated'),\n    'initiator', 'Platform',\n    'title', strcat(trackingId, ' ', trim(@'\\s+', evTitle)),\n    'summary', summary,\n    'time', pack('eventTime', lu, 'impactStartTime', st),\n    'impacted', pack('subscriptions', subs, 'services', set_union(services, dynamic([])), 'regions', set_union(regions, dynamic([])), 'resourceCount', irCount, 'resources', irList),\n    'details', pack('trackingId', trackingId, 'eventType', eventType, 'eventSubType', subType, 'eventLevel', level, 'updateType', updateType,\n        'eventTags', tags, 'impactMitigationTime', mt, 'isEventSensitive', sensitive, 'instance', pmInst, 'maintenanceWindow', pmWin),\n    'display', pack_array(\n        pack('k', '本次实例', 'v', pmInst),\n        pack('k', '维护时间（北京时间）', 'v', pmWin),\n        pack('k', '状态', 'v', case(updateType == 'Resolved', '已恢复', updateType == 'PIR', '事后复盘（PIR）', updateType == 'Mitigated' and eventType in ('HealthAdvisory', 'SecurityAdvisory', 'Billing'), '已过截止日期', updateType == 'Mitigated', '已缓解', eventType in ('HealthAdvisory', 'SecurityAdvisory', 'Billing'), '生效中', '进行中')),\n        pack('k', '子类型', 'v', case(subType == 'Retirement', '退役通知', subType == 'PriceChanges', '价格变更', subType)),\n        pack('k', '影响服务', 'v', strcat_array(set_union(services, dynamic([])), '、')),\n        pack('k', iff(isempty(pmInst), '受影响资源', '全部受影响资源（各实例维护时间不同）'), 'v', iff(isnull(irCount) or irCount == 0, '', strcat(tostring(irCount), ' 个：', strcat_array(irList, '、'), iff(irCount > 50, ' 等', '')))),\n        pack('k', '影响开始（北京时间）', 'v', iff(st > datetime(2000-01-01), format_datetime(st + 8h, 'yyyy-MM-dd HH:mm'), '')),\n        pack('k', '缓解 / 截止（北京时间）', 'v', iff(isnull(mt), '', format_datetime(mt + 8h, 'yyyy-MM-dd HH:mm')))),\n    'links', pack('portal', strcat('https://app.azure.com/h/', trackingId)))\n| project eventId, event\n",
             "query": "[replace(variables('$fxv#0'), '__EVENT_TYPES__', join(map(parameters('eventTypes'), lambda('t', format('''{0}''', lambdaVariables('t')))), ', '))]"
           },
           "resources": [
