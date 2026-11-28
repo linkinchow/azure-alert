@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "8055247565530976834"
+      "templateHash": "7777431815379408201"
     }
   },
   "parameters": {
@@ -272,7 +272,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "7378888716860040431"
+              "templateHash": "9461001667977660542"
             }
           },
           "parameters": {
@@ -780,9 +780,9 @@
                         },
                         "Rs_fresh": {
                           "type": "Compose",
-                          "inputs": "@or(empty(outputs('Rs_prev')?['lastSeen']), greater(div(sub(ticks(outputs('Rs_now')), ticks(outputs('Rs_prev')?['lastSeen'])), 10000000), mul(int(parameters('repeatSuppression')?['quietDays']), 86400)))",
+                          "inputs": "@or(empty(outputs('Rs_prev')?['lastSeen']), greater(div(sub(ticks(outputs('Rs_now')), ticks(outputs('Rs_prev')?['lastSeen'])), 10000000), mul(int(parameters('repeatSuppression')?['quietDays']), outputs('Rs_day'))))",
                           "runAfter": {
-                            "Rs_prev": [
+                            "Rs_day": [
                               "Succeeded"
                             ]
                           }
@@ -816,7 +816,7 @@
                         },
                         "Rs_in_burst": {
                           "type": "Compose",
-                          "inputs": "@and(lessOrEquals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), lessOrEquals(outputs('Rs_age'), mul(int(parameters('repeatSuppression')?['burstWindowHours']), 3600)))",
+                          "inputs": "@and(lessOrEquals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), lessOrEquals(outputs('Rs_age'), div(mul(int(parameters('repeatSuppression')?['burstWindowHours']), outputs('Rs_day')), 24)))",
                           "runAfter": {
                             "Rs_age": [
                               "Succeeded"
@@ -825,7 +825,7 @@
                         },
                         "Rs_interval": {
                           "type": "Compose",
-                          "inputs": "@if(less(outputs('Rs_age'), mul(int(parameters('repeatSuppression')?['dailyDays']), 86400)), 86400, if(less(outputs('Rs_age'), mul(add(int(parameters('repeatSuppression')?['dailyDays']), mul(int(parameters('repeatSuppression')?['weeklyWeeks']), 7)), 86400)), 604800, 2592000))",
+                          "inputs": "@if(less(outputs('Rs_age'), mul(int(parameters('repeatSuppression')?['dailyDays']), outputs('Rs_day'))), outputs('Rs_day'), if(less(outputs('Rs_age'), mul(add(int(parameters('repeatSuppression')?['dailyDays']), mul(int(parameters('repeatSuppression')?['weeklyWeeks']), 7)), outputs('Rs_day'))), mul(outputs('Rs_day'), 7), mul(outputs('Rs_day'), 30)))",
                           "runAfter": {
                             "Rs_in_burst": [
                               "Succeeded"
@@ -852,7 +852,7 @@
                         },
                         "Rs_note": {
                           "type": "Compose",
-                          "inputs": "@if(and(outputs('Rs_send'), not(outputs('Rs_in_burst'))), concat('**重复提醒**：上次提醒（', convertTimeZone(outputs('Rs_prev')?['lastSent'], 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '）以来又', outputs('Rs_word')?['verb'], ' ', string(add(outputs('Rs_skipped'), 1)), ' 次；首次出现 ', convertTimeZone(outputs('Rs_first'), 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '，累计 ', string(outputs('Rs_total')), ' 次。同一', outputs('Rs_word')?['unit'], '之后', if(equals(outputs('Rs_interval'), 86400), '每天', if(equals(outputs('Rs_interval'), 604800), '每周', '每月')), '最多提醒一次。', if(greater(length(body('Rs_pending_lines')), 0), concat('\n**期间更新的实例（最新维护时间，北京时间）**：\n', join(body('Rs_pending_lines'), '\n')), '')), if(and(outputs('Rs_in_burst'), equals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), greater(int(parameters('repeatSuppression')?['burstCount']), 1)), concat('**提示**：同一', outputs('Rs_word')?['unit'], ' ', string(parameters('repeatSuppression')?['burstWindowHours']), ' 小时内已', outputs('Rs_word')?['verb'], ' ', string(outputs('Rs_total')), ' 次，之后改为每天最多提醒一次。'), ''))",
+                          "inputs": "@if(and(outputs('Rs_send'), not(outputs('Rs_in_burst'))), concat('**重复提醒**：上次提醒（', convertTimeZone(outputs('Rs_prev')?['lastSent'], 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '）以来又', outputs('Rs_word')?['verb'], ' ', string(add(outputs('Rs_skipped'), 1)), ' 次；首次出现 ', convertTimeZone(outputs('Rs_first'), 'UTC', 'China Standard Time', 'MM-dd HH:mm'), '，累计 ', string(outputs('Rs_total')), ' 次。同一', outputs('Rs_word')?['unit'], '之后', if(equals(outputs('Rs_interval'), outputs('Rs_day')), '每天', if(equals(outputs('Rs_interval'), mul(outputs('Rs_day'), 7)), '每周', '每月')), '最多提醒一次。', if(greater(length(body('Rs_pending_lines')), 0), concat('\n**期间更新的实例（最新维护时间，北京时间）**：\n', join(body('Rs_pending_lines'), '\n')), '')), if(and(outputs('Rs_in_burst'), equals(outputs('Rs_total'), int(parameters('repeatSuppression')?['burstCount'])), greater(int(parameters('repeatSuppression')?['burstCount']), 1)), concat('**提示**：同一', outputs('Rs_word')?['unit'], ' ', string(parameters('repeatSuppression')?['burstWindowHours']), ' 小时内已', outputs('Rs_word')?['verb'], ' ', string(outputs('Rs_total')), ' 次，之后改为每天最多提醒一次。'), ''))",
                           "runAfter": {
                             "Rs_pending_lines": [
                               "Succeeded"
@@ -1045,6 +1045,15 @@
                           "inputs": "@not(empty(items('For_each_event')?['details']?['instance']))",
                           "runAfter": {
                             "Rs_item": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Rs_day": {
+                          "type": "Compose",
+                          "inputs": "@mul(int(coalesce(parameters('repeatSuppression')?['dayMinutes'], 1440)), 60)",
+                          "runAfter": {
+                            "Rs_prev": [
                               "Succeeded"
                             ]
                           }
@@ -1944,7 +1953,8 @@
               "burstWindowHours": 24,
               "dailyDays": 7,
               "weeklyWeeks": 4,
-              "quietDays": 3
+              "quietDays": 3,
+              "dayMinutes": 1440
             },
             "suppression": "[union(variables('defaultRepeatSuppression'), parameters('repeatSuppression'))]",
             "stateAccountName": "[format('{0}st{1}', take(toLower(replace(replace(parameters('prefix'), '-', ''), '_', '')), 9), uniqueString(resourceGroup().id, parameters('prefix')))]",

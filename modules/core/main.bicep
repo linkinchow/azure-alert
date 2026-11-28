@@ -130,6 +130,8 @@ var defaultRepeatSuppression = {
   dailyDays: 7
   weeklyWeeks: 4
   quietDays: 3
+  // Length of one "day" in minutes, for tests only (e.g. 3 makes a day 3 minutes). Leave 1440.
+  dayMinutes: 1440
 }
 var suppression = union(defaultRepeatSuppression, repeatSuppression)
 
