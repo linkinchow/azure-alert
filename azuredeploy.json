@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "8389024379900986356"
+      "templateHash": "1695066245730393528"
     }
   },
   "parameters": {
@@ -46,7 +46,9 @@
         "scheduledEvents": true,
         "activityFailure": true,
         "aks": true,
-        "keyVaultExpiry": false
+        "keyVaultExpiry": false,
+        "appGatewayCert": false,
+        "amrMaintenance": false
       },
       "metadata": {
         "description": "Which modules to deploy."
@@ -209,11 +211,18 @@
       "metadata": {
         "description": "Repeat suppression (M3 / M7 and M1 planned maintenance by default): the same alert (resource + category + title) is sent at once (twice within 24 hours), then at most once a day for 7 days, once a week for 4 weeks, then once a month; it starts over after 3 days without an occurrence. Needs a storage account in the central resource group. Example: { \"enabled\": false } or { \"categories\": [\"ResourceHealth\"], \"quietDays\": 7 }. Only the fields given override the defaults."
       }
+    },
+    "activityFailureExclusions": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "M7 exclusions: activity failures that are not sent, e.g. { \"operations\": [\"Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action\"], \"errorCodes\": [\"AuthorizationFailed\"], \"callers\": [\"deploy-bot@contoso.com\"] }. Any match drops the alert. Operations and callers are case-insensitive, error codes exact."
+      }
     }
   },
   "variables": {
-    "anyPush": "[or(or(coalesce(tryGet(parameters('modules'), 'resourceHealth'), false()), coalesce(tryGet(parameters('modules'), 'metric'), false())), coalesce(tryGet(parameters('modules'), 'activityFailure'), false()))]",
-    "alertCategoryMap": "[union(createObject(format('{0}-m3-resource-health', parameters('prefix')), 'ResourceHealth', format('{0}-m3-resource-health-recovery', parameters('prefix')), 'ResourceHealth', format('{0}-m7-activity-failure', parameters('prefix')), 'ActivityFailure'), toObject(parameters('metricRegions'), lambda('r', format('{0}-m4-vm-cpu-{1}', parameters('prefix'), lambdaVariables('r'))), lambda('r', 'Metric.VmCpu')), toObject(parameters('metricRegions'), lambda('r', format('{0}-m4-vm-datadisk-bw-{1}', parameters('prefix'), lambdaVariables('r'))), lambda('r', 'Metric.DataDiskBandwidth')))]"
+    "anyPush": "[or(or(or(coalesce(tryGet(parameters('modules'), 'resourceHealth'), false()), coalesce(tryGet(parameters('modules'), 'metric'), false())), coalesce(tryGet(parameters('modules'), 'activityFailure'), false())), coalesce(tryGet(parameters('modules'), 'amrMaintenance'), false()))]",
+    "alertCategoryMap": "[union(createObject(format('{0}-m3-resource-health', parameters('prefix')), 'ResourceHealth', format('{0}-m3-resource-health-recovery', parameters('prefix')), 'ResourceHealth', format('{0}-m7-activity-failure', parameters('prefix')), 'ActivityFailure', format('{0}-m11-amr-maintenance', parameters('prefix')), 'AMR.Maintenance'), toObject(parameters('metricRegions'), lambda('r', format('{0}-m4-vm-cpu-{1}', parameters('prefix'), lambdaVariables('r'))), lambda('r', 'Metric.VmCpu')), toObject(parameters('metricRegions'), lambda('r', format('{0}-m4-vm-datadisk-bw-{1}', parameters('prefix'), lambdaVariables('r'))), lambda('r', 'Metric.DataDiskBandwidth')))]"
   },
   "resources": [
     {
@@ -263,6 +272,9 @@
           },
           "deployedAt": {
             "value": "[parameters('deploymentTime')]"
+          },
+          "activityFailureExclusions": {
+            "value": "[parameters('activityFailureExclusions')]"
           }
         },
         "template": {
@@ -272,7 +284,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "2998387224574354128"
+              "templateHash": "4321382350496730427"
             }
           },
           "parameters": {
@@ -349,6 +361,13 @@
                 "description": "Repeat suppression: the same alert (resource + category + title) is sent at once, then at most once a day, then once a week, then once a month; it starts over after quietDays without an occurrence. State is kept in a storage table in this resource group. Fields (defaults): enabled (true), categories ([ResourceHealth, ActivityFailure, ServiceHealth.PlannedMaintenance]; category names or prefixes before the dot), burstCount (2, sent as usual within burstWindowHours, 24), dailyDays (7), weeklyWeeks (4), quietDays (3). Only the fields given override the defaults."
               }
             },
+            "activityFailureExclusions": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "M7: activity failures not sent. { \"operations\": [operation names], \"errorCodes\": [error codes], \"callers\": [UPN or object id] }; any match drops the alert. Operations and callers are case-insensitive, error codes exact."
+              }
+            },
             "deployedAt": {
               "type": "string",
               "defaultValue": "[utcNow('yyyy-MM-ddTHH:mm:ssZ')]",
@@ -411,6 +430,10 @@
                 "stateGraceMinutes": {
                   "type": "Int",
                   "defaultValue": 60
+                },
+                "activityFailureExclusions": {
+                  "type": "Object",
+                  "defaultValue": {}
                 }
               },
               "triggers": {
@@ -619,7 +642,7 @@
                 },
                 "Events": {
                   "type": "Compose",
-                  "inputs": "@if(outputs('Is_alert'), if(or(equals(outputs('Alert_category'), 'ServiceHealth.Push'), and(equals(outputs('Alert_category'), 'ResourceHealth'), contains(parameters('resourceHealthExcludedTitles'), coalesce(outputs('Body_obj')?['data']?['alertContext']?['properties']?['title'], '-')))), json('[]'), createArray(outputs('Normalize'))), if(outputs('Is_eventgrid'), body('Keyvault_standard'), coalesce(outputs('Body_obj')?['events'], json('[]'))))",
+                  "inputs": "@if(outputs('Is_alert'), if(or(outputs('Af_excluded'), equals(outputs('Alert_category'), 'ServiceHealth.Push'), and(equals(outputs('Alert_category'), 'ResourceHealth'), contains(parameters('resourceHealthExcludedTitles'), coalesce(outputs('Body_obj')?['data']?['alertContext']?['properties']?['title'], '-')))), json('[]'), if(equals(outputs('Alert_category'), 'AMR.Maintenance'), createArray(outputs('Amr_event')), createArray(outputs('Normalize')))), if(outputs('Is_eventgrid'), body('Keyvault_standard'), coalesce(outputs('Body_obj')?['events'], json('[]'))))",
                   "runAfter": {
                     "Normalize": [
                       "Succeeded"
@@ -628,6 +651,12 @@
                       "Succeeded"
                     ],
                     "Validation_events": [
+                      "Succeeded"
+                    ],
+                    "Af_excluded": [
+                      "Succeeded"
+                    ],
+                    "Amr_event": [
                       "Succeeded"
                     ]
                   }
@@ -1911,6 +1940,115 @@
                       "Succeeded"
                     ]
                   }
+                },
+                "Af_excluded_operations": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@coalesce(parameters('activityFailureExclusions')?['operations'], json('[]'))",
+                    "where": "@equals(toLower(string(item())), toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['operationName'], outputs('Body_obj')?['data']?['alertContext']?['authorization']?['action'], '-')))"
+                  },
+                  "runAfter": {
+                    "Normalize": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Af_excluded_codes": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@coalesce(parameters('activityFailureExclusions')?['errorCodes'], json('[]'))",
+                    "where": "@or(contains(outputs('Status_text'), concat('\"code\":\"', string(item()), '\"')), contains(outputs('Status_text'), concat('\"code\": \"', string(item()), '\"')), equals(string(item()), coalesce(outputs('Body_obj')?['data']?['alertContext']?['subStatus'], '-')))"
+                  },
+                  "runAfter": {
+                    "Af_excluded_operations": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Af_excluded_callers": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@coalesce(parameters('activityFailureExclusions')?['callers'], json('[]'))",
+                    "where": "@equals(toLower(string(item())), toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['caller'], '-')))"
+                  },
+                  "runAfter": {
+                    "Af_excluded_codes": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Af_excluded": {
+                  "type": "Compose",
+                  "inputs": "@and(equals(outputs('Alert_category'), 'ActivityFailure'), or(greater(length(body('Af_excluded_operations')), 0), greater(length(body('Af_excluded_codes')), 0), greater(length(body('Af_excluded_callers')), 0)))",
+                  "runAfter": {
+                    "Af_excluded_callers": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Amr_flags": {
+                  "type": "Compose",
+                  "runAfter": {
+                    "Af_excluded": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "isEnd": "@contains(toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['operationName'], '')), '/resolved/')",
+                    "desc": "@{coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventDescription'], outputs('Body_obj')?['data']?['alertContext']?['properties']?['details'], '')}",
+                    "isMaint": "@contains(toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventDescription'], outputs('Body_obj')?['data']?['alertContext']?['properties']?['details'], '')), 'planned maintenance')"
+                  }
+                },
+                "Amr_event": {
+                  "type": "Compose",
+                  "runAfter": {
+                    "Amr_flags": [
+                      "Succeeded"
+                    ]
+                  },
+                  "inputs": {
+                    "schemaVersion": "1.0",
+                    "eventId": "@{concat('amr:', coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventDataId'], guid()))}",
+                    "source": {
+                      "module": "M11-AMRMaintenance",
+                      "channel": "ActionGroup",
+                      "rawId": "@{outputs('Body_obj')?['data']?['alertContext']?['eventDataId']}"
+                    },
+                    "category": "AMR.Maintenance",
+                    "severity": "@{if(and(outputs('Amr_flags')?['isMaint'], not(outputs('Amr_flags')?['isEnd'])), 'Warning', 'Informational')}",
+                    "status": "@{if(outputs('Amr_flags')?['isEnd'], 'Resolved', 'New')}",
+                    "initiator": "Platform",
+                    "title": "@{concat(outputs('Alert_target_parts')[8], '：', if(outputs('Amr_flags')?['isMaint'], if(outputs('Amr_flags')?['isEnd'], '维护结束', '维护开始'), if(outputs('Amr_flags')?['isEnd'], '健康事件结束（维护类型未确认）', '健康事件开始（维护类型未确认）')))}",
+                    "summary": "@{if(empty(outputs('Amr_flags')?['desc']), '（事件没有原文，无法确认是否为计划维护）', outputs('Amr_flags')?['desc'])}",
+                    "time": {
+                      "eventTime": "@{coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventTimestamp'], outputs('Body_obj')?['data']?['essentials']?['firedDateTime'])}",
+                      "detectedTime": "@{utcNow()}"
+                    },
+                    "resource": {
+                      "id": "@{outputs('Alert_target')}",
+                      "name": "@{outputs('Alert_target_parts')[8]}",
+                      "type": "microsoft.cache/redisenterprise",
+                      "subscriptionId": "@{outputs('Alert_target_parts')[2]}",
+                      "resourceGroup": "@{outputs('Alert_target_parts')[4]}"
+                    },
+                    "display": [
+                      {
+                        "k": "阶段",
+                        "v": "@{if(outputs('Amr_flags')?['isEnd'], '结束', '开始')}"
+                      },
+                      {
+                        "k": "事件状态",
+                        "v": "@{outputs('Body_obj')?['data']?['alertContext']?['status']}"
+                      },
+                      {
+                        "k": "Event ID",
+                        "v": "@{outputs('Body_obj')?['data']?['alertContext']?['eventDataId']}"
+                      }
+                    ],
+                    "links": {
+                      "portal": "@{concat('https://portal.azure.com/#@/resource', outputs('Alert_target'), '/overview')}"
+                    }
+                  }
                 }
               },
               "outputs": {}
@@ -1927,6 +2065,8 @@
               "Flash.SpotEviction": "抢占（Spot 驱逐）",
               "ServiceHealth.ServiceIssue": "服务问题",
               "ServiceHealth.PlannedMaintenance": "计划内维护（服务）",
+              "AppGateway.CertExpiry": "App Gateway 证书到期",
+              "AMR.Maintenance": "AMR 维护",
               "ServiceHealth.HealthAdvisory": "健康公告",
               "ServiceHealth.SecurityAdvisory": "安全公告",
               "ServiceHealth.Billing": "账单通知",
@@ -2035,6 +2175,9 @@
                   },
                   "deployedAt": {
                     "value": "[parameters('deployedAt')]"
+                  },
+                  "activityFailureExclusions": {
+                    "value": "[parameters('activityFailureExclusions')]"
                   },
                   "categoryNames": {
                     "value": "[union(variables('defaultCategoryNames'), parameters('categoryNames'))]"
@@ -7851,6 +7994,997 @@
       ]
     },
     {
+      "condition": "[coalesce(tryGet(parameters('modules'), 'appGatewayCert'), false())]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('{0}-m10', parameters('prefix'))]",
+      "resourceGroup": "[parameters('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "prefix": {
+            "value": "[parameters('prefix')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          },
+          "identityId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.Resources/deployments', format('{0}-core', parameters('prefix'))), '2025-04-01').outputs.identityId.value]"
+          },
+          "routerName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.Resources/deployments', format('{0}-core', parameters('prefix'))), '2025-04-01').outputs.routerName.value]"
+          },
+          "actionGroupId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.Resources/deployments', format('{0}-core', parameters('prefix'))), '2025-04-01').outputs.actionGroupId.value]"
+          },
+          "argScope": {
+            "value": "[parameters('argScope')]"
+          },
+          "excludedSubscriptionIds": {
+            "value": "[parameters('excludedSubscriptionIds')]"
+          },
+          "deployedAt": {
+            "value": "[parameters('deploymentTime')]"
+          },
+          "enabled": {
+            "value": "[parameters('pullEnabled')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "5950433707688006585"
+            }
+          },
+          "parameters": {
+            "prefix": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]"
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {}
+            },
+            "identityId": {
+              "type": "string"
+            },
+            "routerName": {
+              "type": "string"
+            },
+            "actionGroupId": {
+              "type": "string",
+              "defaultValue": ""
+            },
+            "argScope": {
+              "type": "object",
+              "defaultValue": {}
+            },
+            "excludedSubscriptionIds": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "deployedAt": {
+              "type": "string",
+              "defaultValue": "[utcNow('yyyy-MM-ddTHH:mm:ssZ')]"
+            },
+            "enabled": {
+              "type": "bool",
+              "defaultValue": true
+            },
+            "noticeDays": {
+              "type": "int",
+              "defaultValue": 30,
+              "metadata": {
+                "description": "First reminder: days before expiry."
+              }
+            },
+            "urgentDays": {
+              "type": "int",
+              "defaultValue": 7,
+              "metadata": {
+                "description": "Second reminder: days before expiry."
+              }
+            }
+          },
+          "variables": {
+            "$fxv#0": "resources\n| where type =~ 'microsoft.network/applicationgateways'\n| extend agwId = id, agwName = name, rg = resourceGroup, subId = subscriptionId, region = location, p = properties\n// One row per certificate ck: listener (SSL) certificates, trusted root certificates (backend TLS), trusted client certificates (mTLS).\n| extend ckinds = dynamic(['ssl', 'troot', 'tclient'])\n| mv-expand ck = ckinds\n| extend ck = tostring(ck)\n| extend certs = case(ck == 'ssl', p.sslCertificates, ck == 'troot', p.trustedRootCertificates, p.trustedClientCertificates),\n    refs = case(ck == 'ssl', array_concat(coalesce(p.httpListeners, dynamic([])), coalesce(p.listeners, dynamic([]))),\n        ck == 'troot', array_concat(coalesce(p.backendHttpSettingsCollection, dynamic([])), coalesce(p.backendSettingsCollection, dynamic([]))),\n        coalesce(p.sslProfiles, dynamic([])))\n| mv-expand c = certs\n| extend certId = tolower(tostring(c.id)), certName = tostring(c.name),\n    certData = iff(ck == 'ssl', tostring(c.properties.publicCertData), tostring(c.properties.data))\n// Certificates referenced from Key Vault carry no certificate data here (covered by M9).\n| where isnotempty(certData)\n// Only certificates in use: referenced by a listener / backend setting / SSL profile.\n| mv-expand r = refs\n| extend refIds = case(ck == 'ssl', pack_array(r.properties.sslCertificate), ck == 'troot', r.properties.trustedRootCertificates, r.properties.trustedClientCertificates)\n| mv-expand ref = refIds\n| where tolower(tostring(ref.id)) == certId\n| summarize usedBy = make_set(tostring(r.name), 20) by agwId, agwName, rg, subId, region, ck, certId, certName, certData\n// Each certificate in the chain: notBefore / notAfter (UTCTime) followed by the subject CN; the earliest notAfter decides.\n| mv-expand v = extract_all(@'(?s)\\x17\\x0d(\\d{12})Z\\x17\\x0d(\\d{12})Z.{0,200}?\\x55\\x04\\x03[\\x0c\\x13](.)(.{1,64})', make_string(base64_decode_toarray(certData)))\n| extend na = tostring(v[1]), cn = substring(tostring(v[3]), 0, toint(to_utf8(tostring(v[2]))[0]))\n| extend notAfter = todatetime(strcat('20', substring(na, 0, 2), '-', substring(na, 2, 2), '-', substring(na, 4, 2), 'T', substring(na, 6, 2), ':', substring(na, 8, 2), ':', substring(na, 10, 2), 'Z'))\n| where isnotnull(notAfter)\n| summarize arg_min(notAfter, cn), chainCount = count() by agwId, agwName, rg, subId, region, ck, certId, certName, usedBy = tostring(usedBy)\n| extend daysLeft = toint(floor((notAfter - now()) / 1d, 1))\n| extend stage = case(notAfter <= now(), 'Expired', notAfter <= now() + __URGENT_DAYS__d, 'Urgent', notAfter <= now() + __NOTICE_DAYS__d, 'Notice', '')\n| where isnotempty(stage)\n| join kind=leftouter (resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subId = subscriptionId, subName = name) on subId\n| extend kindCn = case(ck == 'ssl', '监听器证书', ck == 'troot', '受信任根证书', '受信任客户端证书'),\n    usedLabel = case(ck == 'ssl', '使用该证书的监听器', ck == 'troot', '使用该证书的后端设置', '使用该证书的 SSL 配置文件'),\n    expBj = format_datetime(notAfter + 8h, 'yyyy-MM-dd HH:mm'), expDay = format_datetime(notAfter + 8h, 'yyyy-MM-dd')\n| extend eventId = strcat('agcert:', tolower(agwId), ':', ck, ':', tolower(certName), ':', format_datetime(notAfter, 'yyyyMMddHHmmss'), ':', stage,\n    iff(stage == 'Expired', strcat(':', format_datetime(startofmonth(now()), 'yyyy-MM')), ''))\n| extend event = pack(\n    'schemaVersion', '1.0',\n    'eventId', eventId,\n    'source', pack('module', 'M10-AppGatewayCert', 'channel', 'ARG', 'rawId', certId),\n    'category', 'AppGateway.CertExpiry',\n    'severity', iff(stage == 'Notice', 'Warning', 'Critical'),\n    'status', 'New',\n    'initiator', 'Customer',\n    'title', strcat(agwName, '：', kindCn, ' ', certName, iff(stage == 'Expired', strcat(' 已于 ', expDay, ' 过期'), strcat(' 将于 ', expDay, ' 过期（剩 ', iff(daysLeft < 1, '不足 1 天', strcat(tostring(daysLeft), ' 天')), '）'))),\n    'summary', strcat('App Gateway ', agwName, ' 的', kindCn, ' ', certName, '（CN：', cn, '）', iff(stage == 'Expired', '已于 ', '将于 '), expBj, '（北京时间）过期',\n        iff(chainCount > 1, strcat('（证书链共 ', tostring(chainCount), ' 张，按最早到期的一张计算）'), ''),\n        iff(stage == 'Expired', '。已过期的证书会导致对应的 HTTPS 连接失败，请尽快更换。之后每月提醒一次，直到证书更换。', '。请在到期前更换证书。')),\n    'time', pack('eventTime', now()),\n    'resource', pack('id', agwId, 'type', 'microsoft.network/applicationgateways', 'name', agwName, 'subscriptionId', subId, 'subscriptionName', subName, 'resourceGroup', rg, 'region', region),\n    'details', pack('certificateKind', ck, 'certificateName', certName, 'commonName', cn, 'notAfter', notAfter, 'daysLeft', daysLeft, 'stage', stage, 'chainCount', chainCount),\n    'display', pack_array(\n        pack('k', '证书类型', 'v', kindCn),\n        pack('k', '证书名', 'v', certName),\n        pack('k', '证书 CN', 'v', cn),\n        pack('k', '过期时间（北京时间）', 'v', expBj),\n        pack('k', '剩余天数', 'v', iff(stage == 'Expired', '已过期', tostring(max_of(daysLeft, 0)))),\n        pack('k', usedLabel, 'v', strcat_array(todynamic(usedBy), '、'))),\n    'links', pack('portal', strcat('https://portal.azure.com/#@/resource', agwId, '/overview')))\n| project eventId, event\n",
+            "query": "[replace(replace(variables('$fxv#0'), '__NOTICE_DAYS__', string(parameters('noticeDays'))), '__URGENT_DAYS__', string(parameters('urgentDays')))]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "[format('{0}-m10-appgw-cert', parameters('prefix'))]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "name": {
+                    "value": "[format('{0}-m10-appgw-cert', parameters('prefix'))]"
+                  },
+                  "location": {
+                    "value": "[parameters('location')]"
+                  },
+                  "tags": {
+                    "value": "[parameters('tags')]"
+                  },
+                  "moduleName": {
+                    "value": "m10-appgw-cert"
+                  },
+                  "query": {
+                    "value": "[variables('query')]"
+                  },
+                  "identityId": {
+                    "value": "[parameters('identityId')]"
+                  },
+                  "routerName": {
+                    "value": "[parameters('routerName')]"
+                  },
+                  "actionGroupId": {
+                    "value": "[parameters('actionGroupId')]"
+                  },
+                  "argScope": {
+                    "value": "[parameters('argScope')]"
+                  },
+                  "excludedSubscriptionIds": {
+                    "value": "[parameters('excludedSubscriptionIds')]"
+                  },
+                  "bootstrapSilent": {
+                    "value": false
+                  },
+                  "deployedAt": {
+                    "value": "[parameters('deployedAt')]"
+                  },
+                  "intervalMinutes": {
+                    "value": 360
+                  },
+                  "retentionHours": {
+                    "value": 1000
+                  },
+                  "enabled": {
+                    "value": "[parameters('enabled')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.44.1.10279",
+                      "templateHash": "11918359679246086497"
+                    }
+                  },
+                  "parameters": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "location": {
+                      "type": "string",
+                      "defaultValue": "[resourceGroup().location]"
+                    },
+                    "tags": {
+                      "type": "object",
+                      "defaultValue": {}
+                    },
+                    "moduleName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Module label written into the state output."
+                      }
+                    },
+                    "query": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Rendered ARG query. Must project eventId (string) and event (standard event object). __LOOKBACK__ is replaced at run time."
+                      }
+                    },
+                    "identityId": {
+                      "type": "string"
+                    },
+                    "routerName": {
+                      "type": "string"
+                    },
+                    "actionGroupId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Action group for the self-monitoring alert; empty = no alert."
+                      }
+                    },
+                    "intervalMinutes": {
+                      "type": "int",
+                      "defaultValue": 1
+                    },
+                    "fastLookback": {
+                      "type": "string",
+                      "defaultValue": "2h"
+                    },
+                    "slowLookback": {
+                      "type": "string",
+                      "defaultValue": "24h"
+                    },
+                    "slowEveryMinutes": {
+                      "type": "int",
+                      "defaultValue": 60
+                    },
+                    "retentionHours": {
+                      "type": "int",
+                      "defaultValue": 26
+                    },
+                    "excludedSubscriptionIds": {
+                      "type": "array",
+                      "defaultValue": [],
+                      "metadata": {
+                        "description": "Subscriptions to leave out (useful when the identity reads a whole management group)."
+                      }
+                    },
+                    "argScope": {
+                      "type": "object",
+                      "defaultValue": {},
+                      "metadata": {
+                        "description": "ARG request scope merged into the request body, e.g. {} (all subscriptions the identity can read), { \"managementGroups\": [\"mg-id\"] } or { \"subscriptions\": [\"...\"] }."
+                      }
+                    },
+                    "deployedAt": {
+                      "type": "string",
+                      "defaultValue": "[utcNow('yyyy-MM-ddTHH:mm:ssZ')]",
+                      "metadata": {
+                        "description": "Deployment time (UTC); see permissionGraceMinutes."
+                      }
+                    },
+                    "bootstrapMinutes": {
+                      "type": "int",
+                      "defaultValue": 30,
+                      "metadata": {
+                        "description": "With bootstrapSilent, every run in the first N minutes after the first successful run only records fingerprints (24h look-back) and sends nothing. Covers Resource Graph returning empty results while the Reader role is still propagating."
+                      }
+                    },
+                    "permissionGraceMinutes": {
+                      "type": "int",
+                      "defaultValue": 60,
+                      "metadata": {
+                        "description": "Minutes after deployment during which HTTP 403 (Reader role not effective yet) cancels the run instead of failing it."
+                      }
+                    },
+                    "bootstrapSilent": {
+                      "type": "bool",
+                      "defaultValue": true,
+                      "metadata": {
+                        "description": "When true, the first run only records fingerprints without sending, to avoid flooding the groups with history on first deployment."
+                      }
+                    },
+                    "enabled": {
+                      "type": "bool",
+                      "defaultValue": true
+                    }
+                  },
+                  "variables": {
+                    "$fxv#0": {
+                      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+                      "contentVersion": "1.0.0.0",
+                      "parameters": {
+                        "moduleName": {
+                          "type": "String"
+                        },
+                        "query": {
+                          "type": "String"
+                        },
+                        "fastLookback": {
+                          "type": "String",
+                          "defaultValue": "2h"
+                        },
+                        "slowLookback": {
+                          "type": "String",
+                          "defaultValue": "24h"
+                        },
+                        "slowEveryMinutes": {
+                          "type": "Int",
+                          "defaultValue": 60
+                        },
+                        "retentionHours": {
+                          "type": "Int",
+                          "defaultValue": 26
+                        },
+                        "argScope": {
+                          "type": "Object",
+                          "defaultValue": {}
+                        },
+                        "routerUrl": {
+                          "type": "SecureString"
+                        },
+                        "miId": {
+                          "type": "String"
+                        },
+                        "bootstrapSilent": {
+                          "type": "Bool",
+                          "defaultValue": true
+                        },
+                        "intervalMinutes": {
+                          "type": "Int",
+                          "defaultValue": 1
+                        },
+                        "armEndpoint": {
+                          "type": "String",
+                          "defaultValue": "https://management.azure.com"
+                        },
+                        "armAudience": {
+                          "type": "String",
+                          "defaultValue": "https://management.azure.com/"
+                        },
+                        "deployedAt": {
+                          "type": "String",
+                          "defaultValue": "2000-01-01T00:00:00Z"
+                        },
+                        "permissionGraceMinutes": {
+                          "type": "Int",
+                          "defaultValue": 60
+                        },
+                        "bootstrapMinutes": {
+                          "type": "Int",
+                          "defaultValue": 30
+                        }
+                      },
+                      "triggers": {
+                        "Recurrence": {
+                          "type": "Recurrence",
+                          "recurrence": {
+                            "frequency": "Minute",
+                            "interval": 1
+                          },
+                          "runtimeConfiguration": {
+                            "concurrency": {
+                              "runs": 1,
+                              "maximumWaitingRuns": 1
+                            }
+                          }
+                        }
+                      },
+                      "actions": {
+                        "Init_state": {
+                          "type": "InitializeVariable",
+                          "inputs": {
+                            "variables": [
+                              {
+                                "name": "state",
+                                "type": "object",
+                                "value": {
+                                  "keys": [],
+                                  "bootstrapped": false
+                                }
+                              }
+                            ]
+                          },
+                          "runAfter": {}
+                        },
+                        "Last_good_run": {
+                          "type": "Http",
+                          "inputs": {
+                            "method": "GET",
+                            "uri": "@{concat(parameters('armEndpoint'), workflow()['id'], '/runs?api-version=2016-06-01&$top=1&$filter=', encodeUriComponent('status eq ''Succeeded'''))}",
+                            "authentication": {
+                              "type": "ManagedServiceIdentity",
+                              "identity": "@parameters('miId')",
+                              "audience": "@{parameters('armAudience')}"
+                            }
+                          },
+                          "runAfter": {
+                            "Init_state": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Has_last_run": {
+                          "type": "If",
+                          "expression": {
+                            "and": [
+                              {
+                                "greater": [
+                                  "@length(coalesce(body('Last_good_run')?['value'], json('[]')))",
+                                  0
+                                ]
+                              }
+                            ]
+                          },
+                          "actions": {
+                            "Last_state_action": {
+                              "type": "Http",
+                              "inputs": {
+                                "method": "GET",
+                                "uri": "@{concat(parameters('armEndpoint'), workflow()['id'], '/runs/', first(body('Last_good_run')?['value'])?['name'], '/actions/State_out?api-version=2016-06-01')}",
+                                "authentication": {
+                                  "type": "ManagedServiceIdentity",
+                                  "identity": "@parameters('miId')",
+                                  "audience": "@{parameters('armAudience')}"
+                                }
+                              },
+                              "runAfter": {}
+                            },
+                            "Last_state": {
+                              "type": "Http",
+                              "inputs": {
+                                "method": "GET",
+                                "uri": "@{body('Last_state_action')?['properties']?['outputsLink']?['uri']}"
+                              },
+                              "runAfter": {
+                                "Last_state_action": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Set_state": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "state",
+                                "value": "@json(string(body('Last_state')))"
+                              },
+                              "runAfter": {
+                                "Last_state": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {}
+                          },
+                          "runAfter": {
+                            "Last_good_run": [
+                              "Succeeded",
+                              "Failed"
+                            ]
+                          }
+                        },
+                        "State": {
+                          "type": "Compose",
+                          "inputs": "@variables('state')",
+                          "runAfter": {
+                            "Has_last_run": [
+                              "Succeeded",
+                              "Failed",
+                              "Skipped"
+                            ]
+                          }
+                        },
+                        "Known_keys": {
+                          "type": "Select",
+                          "inputs": {
+                            "from": "@coalesce(outputs('State')?['keys'], json('[]'))",
+                            "select": "@item()?['k']"
+                          },
+                          "runAfter": {
+                            "Silent": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Lookback": {
+                          "type": "Compose",
+                          "inputs": "@if(or(not(equals(outputs('State')?['bootstrapped'], true)), outputs('Silent')), parameters('slowLookback'), if(less(mod(add(mul(int(formatDateTime(utcNow(), 'HH')), 60), int(formatDateTime(utcNow(), 'mm'))), parameters('slowEveryMinutes')), parameters('intervalMinutes')), parameters('slowLookback'), parameters('fastLookback')))",
+                          "runAfter": {
+                            "Known_keys": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Base_body": {
+                          "type": "Compose",
+                          "inputs": "@addProperty(union(json('{\"options\":{\"$top\":1000,\"resultFormat\":\"objectArray\"}}'), parameters('argScope')), 'query', replace(parameters('query'), '__LOOKBACK__', outputs('Lookback')))",
+                          "runAfter": {
+                            "Lookback": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Init_rows": {
+                          "type": "InitializeVariable",
+                          "inputs": {
+                            "variables": [
+                              {
+                                "name": "rows",
+                                "type": "array",
+                                "value": []
+                              }
+                            ]
+                          },
+                          "runAfter": {
+                            "Base_body": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Init_skip": {
+                          "type": "InitializeVariable",
+                          "inputs": {
+                            "variables": [
+                              {
+                                "name": "skip",
+                                "type": "string",
+                                "value": ""
+                              }
+                            ]
+                          },
+                          "runAfter": {
+                            "Init_rows": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Until_all_pages": {
+                          "type": "Until",
+                          "expression": "@equals(variables('skip'), '')",
+                          "limit": {
+                            "count": 20,
+                            "timeout": "PT10M"
+                          },
+                          "actions": {
+                            "Query_ARG": {
+                              "type": "Http",
+                              "inputs": {
+                                "method": "POST",
+                                "uri": "@{parameters('armEndpoint')}/providers/Microsoft.ResourceGraph/resources?api-version=2021-03-01",
+                                "headers": {
+                                  "Content-Type": "application/json"
+                                },
+                                "body": "@if(equals(variables('skip'), ''), outputs('Base_body'), setProperty(outputs('Base_body'), 'options', addProperty(outputs('Base_body')?['options'], '$skipToken', variables('skip'))))",
+                                "authentication": {
+                                  "type": "ManagedServiceIdentity",
+                                  "identity": "@parameters('miId')",
+                                  "audience": "@{parameters('armAudience')}"
+                                }
+                              },
+                              "runAfter": {}
+                            },
+                            "Merged_rows": {
+                              "type": "Compose",
+                              "inputs": "@union(variables('rows'), coalesce(body('Query_ARG')?['data'], json('[]')))",
+                              "runAfter": {
+                                "Query_ARG": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Set_rows": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "rows",
+                                "value": "@outputs('Merged_rows')"
+                              },
+                              "runAfter": {
+                                "Merged_rows": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Set_skip": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "skip",
+                                "value": "@{coalesce(body('Query_ARG')?['$skipToken'], '')}"
+                              },
+                              "runAfter": {
+                                "Set_rows": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "runAfter": {
+                            "Init_skip": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "New_rows": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@variables('rows')",
+                            "where": "@not(contains(body('Known_keys'), item()?['eventId']))"
+                          },
+                          "runAfter": {
+                            "Until_all_pages": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "New_events": {
+                          "type": "Select",
+                          "inputs": {
+                            "from": "@body('New_rows')",
+                            "select": "@setProperty(item()?['event'], 'time', addProperty(coalesce(item()?['event']?['time'], json('{}')), 'detectedTime', utcNow()))"
+                          },
+                          "runAfter": {
+                            "New_rows": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Should_send": {
+                          "type": "If",
+                          "expression": {
+                            "and": [
+                              {
+                                "greater": [
+                                  "@length(body('New_events'))",
+                                  0
+                                ]
+                              },
+                              {
+                                "equals": [
+                                  "@outputs('Silent')",
+                                  false
+                                ]
+                              }
+                            ]
+                          },
+                          "actions": {
+                            "Send_to_router": {
+                              "type": "Http",
+                              "inputs": {
+                                "method": "POST",
+                                "uri": "@parameters('routerUrl')",
+                                "headers": {
+                                  "Content-Type": "application/json"
+                                },
+                                "body": {
+                                  "events": "@body('New_events')"
+                                }
+                              },
+                              "runtimeConfiguration": {
+                                "secureData": {
+                                  "properties": [
+                                    "inputs"
+                                  ]
+                                }
+                              },
+                              "runAfter": {}
+                            }
+                          },
+                          "else": {
+                            "actions": {}
+                          },
+                          "runAfter": {
+                            "New_events": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "New_entries": {
+                          "type": "Select",
+                          "inputs": {
+                            "from": "@body('New_rows')",
+                            "select": {
+                              "k": "@item()?['eventId']",
+                              "t": "@utcNow()"
+                            }
+                          },
+                          "runAfter": {
+                            "Should_send": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Kept_entries": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(outputs('State')?['keys'], json('[]'))",
+                            "where": "@greater(ticks(item()?['t']), ticks(addHours(utcNow(), mul(-1, parameters('retentionHours')))))"
+                          },
+                          "runAfter": {
+                            "New_entries": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "State_out": {
+                          "type": "Compose",
+                          "inputs": {
+                            "module": "@parameters('moduleName')",
+                            "bootstrapped": true,
+                            "updated": "@utcNow()",
+                            "lookback": "@outputs('Lookback')",
+                            "rowsInWindow": "@length(variables('rows'))",
+                            "newEvents": "@length(body('New_rows'))",
+                            "keys": "@union(body('Kept_entries'), body('New_entries'))",
+                            "silentUntil": "@outputs('Silent_until')"
+                          },
+                          "runAfter": {
+                            "Kept_entries": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Query_failed": {
+                          "type": "If",
+                          "expression": "@and(equals(outputs('Query_ARG')?['statusCode'], 403), less(utcNow(), addMinutes(parameters('deployedAt'), parameters('permissionGraceMinutes'))))",
+                          "actions": {
+                            "Reader_not_effective_yet": {
+                              "type": "Terminate",
+                              "inputs": {
+                                "runStatus": "Cancelled"
+                              },
+                              "runAfter": {}
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "Query_failed_terminate": {
+                                "type": "Terminate",
+                                "inputs": {
+                                  "runStatus": "Failed",
+                                  "runError": {
+                                    "code": "ArgQueryFailed",
+                                    "message": "@{concat('Resource Graph query failed: HTTP ', string(outputs('Query_ARG')?['statusCode']), ' ', string(body('Query_ARG')?['error']?['message']))}"
+                                  }
+                                },
+                                "runAfter": {}
+                              }
+                            }
+                          },
+                          "runAfter": {
+                            "Until_all_pages": [
+                              "Failed",
+                              "TimedOut"
+                            ]
+                          }
+                        },
+                        "History_unreadable": {
+                          "type": "If",
+                          "expression": "@less(utcNow(), addMinutes(parameters('deployedAt'), parameters('permissionGraceMinutes')))",
+                          "actions": {},
+                          "else": {
+                            "actions": {
+                              "History_unreadable_terminate": {
+                                "type": "Terminate",
+                                "inputs": {
+                                  "runStatus": "Failed",
+                                  "runError": {
+                                    "code": "RunHistoryUnreadable",
+                                    "message": "@{concat('Cannot read this workflow''s run history (dedup state): HTTP ', string(outputs('Last_good_run')?['statusCode']), '. Check the identity''s Reader role on the resource group.')}"
+                                  }
+                                },
+                                "runAfter": {}
+                              }
+                            }
+                          },
+                          "runAfter": {
+                            "Last_good_run": [
+                              "Failed",
+                              "TimedOut"
+                            ]
+                          }
+                        },
+                        "Silent_until": {
+                          "type": "Compose",
+                          "inputs": "@if(equals(outputs('State')?['bootstrapped'], true), coalesce(outputs('State')?['silentUntil'], '2000-01-01T00:00:00Z'), addMinutes(utcNow(), parameters('bootstrapMinutes')))",
+                          "runAfter": {
+                            "State": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Silent": {
+                          "type": "Compose",
+                          "inputs": "@and(parameters('bootstrapSilent'), less(utcNow(), outputs('Silent_until')))",
+                          "runAfter": {
+                            "Silent_until": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "outputs": {}
+                    },
+                    "firstLineEnd": "[indexOf(parameters('query'), '\n')]",
+                    "exclusion": "[format('| where subscriptionId !in~ ({0})\n', join(map(parameters('excludedSubscriptionIds'), lambda('s', format('''{0}''', lambdaVariables('s')))), ', '))]",
+                    "finalQuery": "[if(empty(parameters('excludedSubscriptionIds')), parameters('query'), format('{0}{1}{2}', substring(parameters('query'), 0, add(variables('firstLineEnd'), 1)), variables('exclusion'), substring(parameters('query'), add(variables('firstLineEnd'), 1))))]",
+                    "armAudience": "[environment().resourceManager]",
+                    "armEndpoint": "[replace(replace(format('{0}#', variables('armAudience')), '/#', ''), '#', '')]",
+                    "baseDefinition": "[variables('$fxv#0')]",
+                    "definition": "[union(variables('baseDefinition'), createObject('triggers', createObject('Recurrence', createObject('type', 'Recurrence', 'recurrence', createObject('frequency', 'Minute', 'interval', parameters('intervalMinutes')), 'runtimeConfiguration', createObject('concurrency', createObject('runs', 1, 'maximumWaitingRuns', 1))))))]"
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Logic/workflows",
+                      "apiVersion": "2019-05-01",
+                      "name": "[parameters('name')]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('tags')]",
+                      "identity": {
+                        "type": "UserAssigned",
+                        "userAssignedIdentities": {
+                          "[format('{0}', parameters('identityId'))]": {}
+                        }
+                      },
+                      "properties": {
+                        "state": "[if(parameters('enabled'), 'Enabled', 'Disabled')]",
+                        "definition": "[variables('definition')]",
+                        "parameters": {
+                          "moduleName": {
+                            "value": "[parameters('moduleName')]"
+                          },
+                          "query": {
+                            "value": "[variables('finalQuery')]"
+                          },
+                          "fastLookback": {
+                            "value": "[parameters('fastLookback')]"
+                          },
+                          "slowLookback": {
+                            "value": "[parameters('slowLookback')]"
+                          },
+                          "slowEveryMinutes": {
+                            "value": "[parameters('slowEveryMinutes')]"
+                          },
+                          "intervalMinutes": {
+                            "value": "[parameters('intervalMinutes')]"
+                          },
+                          "retentionHours": {
+                            "value": "[parameters('retentionHours')]"
+                          },
+                          "argScope": {
+                            "value": "[parameters('argScope')]"
+                          },
+                          "routerUrl": {
+                            "value": "[listCallbackUrl(format('{0}/triggers/manual', resourceId('Microsoft.Logic/workflows', parameters('routerName'))), '2019-05-01').value]"
+                          },
+                          "miId": {
+                            "value": "[parameters('identityId')]"
+                          },
+                          "bootstrapSilent": {
+                            "value": "[parameters('bootstrapSilent')]"
+                          },
+                          "armEndpoint": {
+                            "value": "[variables('armEndpoint')]"
+                          },
+                          "armAudience": {
+                            "value": "[variables('armAudience')]"
+                          },
+                          "deployedAt": {
+                            "value": "[parameters('deployedAt')]"
+                          },
+                          "permissionGraceMinutes": {
+                            "value": "[parameters('permissionGraceMinutes')]"
+                          },
+                          "bootstrapMinutes": {
+                            "value": "[parameters('bootstrapMinutes')]"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "condition": "[not(empty(parameters('actionGroupId')))]",
+                      "type": "Microsoft.Resources/deployments",
+                      "apiVersion": "2025-04-01",
+                      "name": "[format('{0}-monitor', parameters('name'))]",
+                      "properties": {
+                        "expressionEvaluationOptions": {
+                          "scope": "inner"
+                        },
+                        "mode": "Incremental",
+                        "parameters": {
+                          "workflowId": {
+                            "value": "[resourceId('Microsoft.Logic/workflows', parameters('name'))]"
+                          },
+                          "workflowName": {
+                            "value": "[parameters('name')]"
+                          },
+                          "actionGroupId": {
+                            "value": "[parameters('actionGroupId')]"
+                          },
+                          "tags": {
+                            "value": "[parameters('tags')]"
+                          }
+                        },
+                        "template": {
+                          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                          "contentVersion": "1.0.0.0",
+                          "metadata": {
+                            "_generator": {
+                              "name": "bicep",
+                              "version": "0.44.1.10279",
+                              "templateHash": "3382846797734349690"
+                            }
+                          },
+                          "parameters": {
+                            "workflowId": {
+                              "type": "string"
+                            },
+                            "workflowName": {
+                              "type": "string"
+                            },
+                            "actionGroupId": {
+                              "type": "string"
+                            },
+                            "tags": {
+                              "type": "object",
+                              "defaultValue": {}
+                            }
+                          },
+                          "resources": [
+                            {
+                              "type": "Microsoft.Insights/metricAlerts",
+                              "apiVersion": "2018-03-01",
+                              "name": "[format('{0}-runs-failed', parameters('workflowName'))]",
+                              "location": "global",
+                              "tags": "[parameters('tags')]",
+                              "properties": {
+                                "description": "[format('azure-alert self-monitoring: {0} has failed runs.', parameters('workflowName'))]",
+                                "severity": 2,
+                                "enabled": true,
+                                "scopes": [
+                                  "[parameters('workflowId')]"
+                                ],
+                                "evaluationFrequency": "PT5M",
+                                "windowSize": "PT15M",
+                                "autoMitigate": true,
+                                "criteria": {
+                                  "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+                                  "allOf": [
+                                    {
+                                      "criterionType": "StaticThresholdCriterion",
+                                      "name": "runsfailed",
+                                      "metricNamespace": "Microsoft.Logic/workflows",
+                                      "metricName": "RunsFailed",
+                                      "operator": "GreaterThan",
+                                      "threshold": 0,
+                                      "timeAggregation": "Total"
+                                    }
+                                  ]
+                                },
+                                "actions": [
+                                  {
+                                    "actionGroupId": "[parameters('actionGroupId')]"
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Logic/workflows', parameters('name'))]"
+                      ]
+                    }
+                  ],
+                  "outputs": {
+                    "workflowName": {
+                      "type": "string",
+                      "value": "[parameters('name')]"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "workflowName": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}-m10-appgw-cert', parameters('prefix'))), '2025-04-01').outputs.workflowName.value]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.Resources/deployments', format('{0}-core', parameters('prefix')))]",
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', parameters('resourceGroupName'))]"
+      ]
+    },
+    {
       "copy": {
         "name": "pushRg",
         "count": "[length(if(variables('anyPush'), union(parameters('pushSubscriptionIds'), createArray()), createArray()))]"
@@ -7945,6 +9079,9 @@
           "enableActivityFailure": {
             "value": "[coalesce(tryGet(parameters('modules'), 'activityFailure'), false())]"
           },
+          "enableAmrMaintenance": {
+            "value": "[coalesce(tryGet(parameters('modules'), 'amrMaintenance'), false())]"
+          },
           "metricRegions": {
             "value": "[parameters('metricRegions')]"
           },
@@ -7962,7 +9099,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "5884332290512938613"
+              "templateHash": "17232728943247708921"
             }
           },
           "parameters": {
@@ -7994,6 +9131,13 @@
             "enableActivityFailure": {
               "type": "bool",
               "defaultValue": true
+            },
+            "enableAmrMaintenance": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "M11: Azure Managed Redis (redisEnterprise) maintenance start / end (Resource Health InProgress / Resolved, level Informational)."
+              }
             },
             "resourceHealthLevels": {
               "type": "array",
@@ -8115,6 +9259,46 @@
                             "field": "status",
                             "equals": "[parameters('resourceHealthEventStatuses')[copyIndex('anyOf')]]"
                           }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "actions": "[variables('actions')]"
+              }
+            },
+            {
+              "condition": "[parameters('enableAmrMaintenance')]",
+              "type": "Microsoft.Insights/activityLogAlerts",
+              "apiVersion": "2020-10-01",
+              "name": "[format('{0}-m11-amr-maintenance', parameters('prefix'))]",
+              "location": "Global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "enabled": true,
+                "description": "azure-alert M11: Azure Managed Redis maintenance start / end (Resource Health InProgress / Resolved).",
+                "scopes": [
+                  "[variables('watchScope')]"
+                ],
+                "condition": {
+                  "allOf": [
+                    {
+                      "field": "category",
+                      "equals": "ResourceHealth"
+                    },
+                    {
+                      "field": "resourceType",
+                      "equals": "Microsoft.Cache/redisEnterprise"
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "field": "operationName",
+                          "equals": "Microsoft.Resourcehealth/healthevent/InProgress/action"
+                        },
+                        {
+                          "field": "operationName",
+                          "equals": "Microsoft.Resourcehealth/healthevent/Resolved/action"
                         }
                       ]
                     }

@@ -37,6 +37,9 @@ param feishuMaxAttempts int = 8
 @description('Repeat suppression: the same alert (resource + category + title) is sent at once, then at most once a day, then once a week, then once a month; it starts over after quietDays without an occurrence. State is kept in a storage table in this resource group. Fields (defaults): enabled (true), categories ([ResourceHealth, ActivityFailure, ServiceHealth.PlannedMaintenance]; category names or prefixes before the dot), burstCount (2, sent as usual within burstWindowHours, 24), dailyDays (7), weeklyWeeks (4), quietDays (3). Only the fields given override the defaults.')
 param repeatSuppression object = {}
 
+@description('M7: activity failures not sent. { "operations": [operation names], "errorCodes": [error codes], "callers": [UPN or object id] }; any match drops the alert. Operations and callers are case-insensitive, error codes exact.')
+param activityFailureExclusions object = {}
+
 @description('Deployment time (UTC). Within 60 minutes after it, state table access errors (role assignment not effective yet) do not fail the Router run.')
 param deployedAt string = utcNow('yyyy-MM-ddTHH:mm:ssZ')
 
@@ -52,6 +55,8 @@ var defaultCategoryNames = {
   'Flash.SpotEviction': '抢占（Spot 驱逐）'
   'ServiceHealth.ServiceIssue': '服务问题'
   'ServiceHealth.PlannedMaintenance': '计划内维护（服务）'
+  'AppGateway.CertExpiry': 'App Gateway 证书到期'
+  'AMR.Maintenance': 'AMR 维护'
   'ServiceHealth.HealthAdvisory': '健康公告'
   'ServiceHealth.SecurityAdvisory': '安全公告'
   'ServiceHealth.Billing': '账单通知'
@@ -181,6 +186,9 @@ resource router 'Microsoft.Logic/workflows@2019-05-01' = {
       }
       deployedAt: {
         value: deployedAt
+      }
+      activityFailureExclusions: {
+        value: activityFailureExclusions
       }
       categoryNames: {
         value: union(defaultCategoryNames, categoryNames)

@@ -7,11 +7,11 @@
 
 Finds the module's resources with Azure Resource Graph across every subscription the signed-in account can read:
 name starts with "<prefix>-m<N>-", type is a Logic App, metric alert or activity log alert, and the resource group is the
-central resource group or the push resource group (M3 / M4 / M7 rules live in the push resource group of every push
+central resource group or the push resource group (M3 / M4 / M7 / M11 rules live in the push resource group of every push
 subscription). Without --apply it only lists them.
 
 After deleting, set the module to false in the parameters (or leave it unticked in the portal) for later deployments,
-otherwise the next deployment creates it again. Deleting a pull module (M1 / M2 / M5 / M6 / M8) also deletes its
+otherwise the next deployment creates it again. Deleting a pull module (M1 / M2 / M5 / M6 / M8 / M10) also deletes its
 de-duplication history; if it is added back later, "bootstrapSilent" keeps the first 30 minutes quiet.
 """
 import argparse
@@ -22,6 +22,7 @@ import sys
 MODULES = {
     'm1': 'M1 service health', 'm2': 'M2 Project Flash', 'm3': 'M3 resource health', 'm4': 'M4 metrics',
     'm5': 'M5 compute quota', 'm6': 'M6 scheduled events', 'm7': 'M7 activity failures', 'm8': 'M8 AKS',
+    'm10': 'M10 App Gateway certificate expiry', 'm11': 'M11 AMR maintenance',
     # Not a module: the M3 recovery rules <prefix>-m3-resource-health-recovery that only the 2026-11-14 version created.
     # Later versions no longer create them (and the Router drops their events), but a redeployment does not delete them.
     'm3-recovery': 'M3 recovery rules (2026-11-14 version only)',

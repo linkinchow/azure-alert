@@ -52,6 +52,7 @@ az deployment sub create -l <区域> -n azure-alert -f main.bicep -p @upgrade.lo
 
 | 日期 | 变化 | 对已部署客户的影响 |
 |---|---|---|
+| 2026-11-29 | 新增 **M10 App Gateway 证书到期**、**M11 AMR 维护**（默认不选）；**M7 排除规则**（参数 `activityFailureExclusions`，向导"范围与权限"一步） | 要用的话重新部署时勾选 / 填写。从独立的 amr-maintenance-alert 迁移到 M11：确认 M11 收到卡片后，删除原来每个订阅的 `ala-amr-health-events` 和 `ag-amr-maintenance-feishu`、`logic-amr-maintenance-feishu`，否则同一次维护会收到两张卡片 |
 | 2026-11-28 | 告警卡片标题去掉首尾空格；M8 升级卡片不再出现"失败（失败）"这样的重复状态 | 重新部署即可。标题去掉空格后，正在降频中的告警（标题原来带空格的）会被当作新告警重新计数一次：再发 2 张，然后回到每天最多一张 |
 | 2026-11-28 | **M1 计划内维护**：卡片顶部显示本次实例和北京时间的维护时间，全部受影响资源完整列出；同一公告也按重复告警降频，【重复】汇总列出期间更新的实例和最新时间 | 重新部署即可。不想对计划维护降频的，把 `repeatSuppression.categories` 设为 `["ResourceHealth", "ActivityFailure"]` |
 | 2026-11-17 | 降频状态表读写失败时，触发"告警系统自检"（原来只是照常发送，没有任何提示）；部署后 60 分钟内不报 | 无需操作，下次升级时自动带上 |

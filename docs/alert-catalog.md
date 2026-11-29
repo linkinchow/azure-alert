@@ -19,10 +19,12 @@
 | M7 操作失败 | **所有资源、所有操作**的失败（活动日志 level 为 Error / Critical） | `ActivityFailure.Capacity` / `.Quota` / `.Policy` / `.Other` | 活动日志 Administrative、level ∈ Error / Critical → activity log alert | Push（实测失败后约 6 分钟到达） | 开 |
 | M8 AKS | AKS 自动升级预告 / 失败 / 跳过；Kubernetes 版本到期 | `AKS.Upgrade`、`AKS.VersionEOL` | ARG `containerserviceeventresources`（`microsoft.containerservice/managedclusters/scheduledevents`） | Pull，每 5 分钟 | 开 |
 | M9 Key Vault 到期 | Key Vault 中证书、机密、密钥即将过期（到期前 30 天）和已过期 | `KeyVault.CertificateNearExpiry` / `.CertificateExpired` / `.SecretNearExpiry` / `.SecretExpired` / `.KeyNearExpiry` / `.KeyExpired` | Key Vault 的 Event Grid 事件 → 每个 Key Vault 一个事件订阅 → Router | Push（事件约 10 分钟内到达） | 关（需对 Key Vault 所在资源组有 Event Grid 写权限；接入说明见 [keyvault-expiry.md](keyvault-expiry.md)） |
+| M10 App Gateway 证书到期 | App Gateway 上直接上传、正在使用的证书（监听器证书、受信任根证书、受信任客户端证书）即将过期 / 已过期 | `AppGateway.CertExpiry` | ARG `resources`（解析证书数据） | Pull，每 6 小时 | 关 |
+| M11 AMR 维护 | Azure Managed Redis 计划维护开始 / 结束 | `AMR.Maintenance` | 活动日志 ResourceHealth 类别（资源类型 redisEnterprise）→ 订阅级 activity log alert | Push，分钟级 | 关 |
 | 自监控 | 告警系统自身的 Logic App 运行失败 | `SelfMonitor` | Logic App 指标 `RunsFailed` → metric alert | Push，每 5 分钟评估，15 分钟窗口 | 开（随 Core 和每个 Pull 模块一起部署） |
 | 兜底 | 客户自己把其他告警规则接到本方案的 Action Group 上 | `Metric.Other`、`LogAlert`、`Alert.Other`（客户自建的 Service Health 告警接进来会被丢弃，服务健康只以 M1 为准） | Common Alert Schema | Push | 只有客户自己接入时才会出现 |
 
-默认开关来自根目录 `main.bicep` 的 `modules` 参数（`serviceHealth / flash / resourceHealth / metric / quota / activityFailure / aks` 默认全部为 `true`）。
+默认开关来自根目录 `main.bicep` 的 `modules` 参数（`serviceHealth / flash / resourceHealth / metric / quota / scheduledEvents / activityFailure / aks` 默认为 `true`；`keyVaultExpiry / appGatewayCert / amrMaintenance` 默认为 `false`）。
 
 ---
 
@@ -294,6 +296,22 @@
 - **注意**：不排除限流（HTTP 429，`SubscriptionRequestsThrottled` 等）。自动化工具调用量大的环境，失败事件可能很多，部署前可以先用活动日志估算量。
 - 本模块**不推送**：成功的操作，以及 level 为 Warning / Informational 的事件（除非加进 `activityFailureLevels`）。
 
+**排除规则**（参数 `activityFailureExclusions`，部署向导"范围与权限"一步的"M7 排除规则"）：命中任意一项的操作失败不发送。活动日志告警规则不支持"不等于"条件，所以规则照常触发，由 Router 判断后丢弃。
+
+| 字段 | 匹配方式 | 例子 |
+|---|---|---|
+| `operations` | 操作名，完全匹配，不区分大小写 | `Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action` |
+| `errorCodes` | 错误码：`statusMessage` 里的 `"code"`，或活动日志的 `subStatus`；完全匹配，区分大小写 | `AuthorizationFailed`、`ResourceGroupNotFound` |
+| `callers` | 调用方（UPN 或对象 ID），完全匹配，不区分大小写 | `deploy-bot@contoso.com` |
+
+```json
+"activityFailureExclusions": { "value": {
+  "operations": ["Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action"],
+  "errorCodes": ["AuthorizationFailed"],
+  "callers": []
+} }
+```
+
 **官方文档**：
 - 活动日志 Administrative 类别（`status` 常见值包括 Failed）：<https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log-schema>
 - 常见部署错误码总表（AllocationFailed、SkuNotAvailable、OperationNotAllowed、ResourceQuotaExceeded、RequestDisallowedByPolicy）：<https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors>
@@ -336,7 +354,48 @@
 
 ---
 
-## 10. 自监控与兜底类别
+## 10. M10 App Gateway 证书到期
+
+- **监控内容**：App Gateway 上**直接上传**、并且**正在使用**的证书：
+  - 监听器证书（`sslCertificates`，被 HTTP / TLS 监听器引用）；
+  - 受信任根证书（`trustedRootCertificates`，被后端设置引用，用于后端 HTTPS）；
+  - 受信任客户端证书（`trustedClientCertificates`，被 SSL 配置文件引用，用于 mTLS）。
+- 引用 Key Vault 的证书在这里读不到证书数据，由 M9 负责（前提是 Key Vault 已接入 M9）。没有被任何监听器 / 后端设置 / SSL 配置文件引用的证书不提醒。
+- **数据源**：ARG `resources` 里 App Gateway 的证书数据（Base64 的 DER / PKCS#7），在查询里解析出每张证书的到期时间和使用者 CN。带证书链的，按链里**最早到期**的一张计算。
+- **频率**：Pull，每 6 小时一次。不受"首次运行静默"影响：部署后第一次运行就会报出现有的即将过期 / 已过期证书。
+
+| 阶段 | 条件 | 严重度 | 提醒 |
+|---|---|---|---|
+| 即将到期 | 30 天内到期（参数 `noticeDays`） | 警告 | 进入阶段时一次 |
+| 即将到期（紧急） | 7 天内到期（参数 `urgentDays`） | 严重 | 进入阶段时一次 |
+| 已过期 | 已过期 | 严重 | 每月一次，直到证书更换或删除 |
+
+- 卡片标题：`<App Gateway>：<证书类型> <证书名> 将于 YYYY-MM-DD 过期（剩 N 天）` 或 `… 已于 YYYY-MM-DD 过期`。字段：证书类型、证书名、证书 CN、过期时间（北京时间）、剩余天数、使用该证书的监听器 / 后端设置 / SSL 配置文件。
+- 换了证书（到期时间变了）会重新计算阶段。
+- 官方文档：App Gateway TLS 终止和端到端 TLS <https://learn.microsoft.com/en-us/azure/application-gateway/ssl-overview>；mTLS <https://learn.microsoft.com/en-us/azure/application-gateway/mutual-authentication-overview>
+
+---
+
+## 11. M11 AMR 维护（Azure Managed Redis）
+
+- **监控内容**：Azure Managed Redis（`Microsoft.Cache/redisEnterprise`）计划维护的开始和结束。
+- **数据源**：活动日志 ResourceHealth 类别，每个推送订阅一条 activity log alert（`<prefix>-m11-amr-maintenance`），条件：资源类型 `Microsoft.Cache/redisEnterprise`，操作 `healthevent/InProgress` 或 `healthevent/Resolved`。
+- 实测（3 个订阅 90 天 78 条）：这些事件都是 Informational 级别，原文为"Planned maintenance has started / has completed …"，和 M3（只收 Critical）**不重叠**。
+
+| 情况 | 卡片 |
+|---|---|
+| 开始，原文含 Planned maintenance | 警告｜AMR 维护｜<实例>：维护开始 |
+| 结束，原文含 Planned maintenance | 已恢复｜AMR 维护｜<实例>：维护结束（绿色） |
+| 原文没有或无法确认是维护 | 提示｜AMR 维护｜<实例>：健康事件开始 / 结束（维护类型未确认） |
+
+- 字段：时间（北京时间）、订阅、资源组、阶段、事件状态、Event ID；正文是事件原文。
+- 是维护**开始 / 结束**通知，不是提前预告；加上活动日志告警本身的延迟（通常几分钟），"开始"可能晚于实际的故障转移。
+- 维护时间可以用 AMR 的计划维护窗口（预览）限制在业务低峰，见 AMR 文档 <https://learn.microsoft.com/en-us/azure/redis/scheduled-maintenance>。
+- 原来单独部署的 amr-maintenance-alert 已并入本模块；从它迁移时，确认 M11 工作后删除原来的规则和 Logic App，否则同一次维护会收到两张卡片。
+
+---
+
+## 12. 自监控与兜底类别
 
 | category | 中文名 | 来源 | 条件 | 严重度 |
 |---|---|---|---|---|
@@ -354,7 +413,7 @@
 
 ---
 
-## 11. 生产环境一类一群：分类清单
+## 13. 生产环境一类一群：分类清单
 
 用法：在部署参数 `webhooks` 中配置每个 category 对应的群。key 可以写：
 - **完整 category**，只路由这一类；
@@ -407,12 +466,14 @@
 | 38 | `KeyVault.SecretExpired` | 机密已过期 | M9 | 严重 | 仅已接入的 Key Vault |
 | 39 | `KeyVault.KeyNearExpiry` | 密钥即将过期 | M9 | 警告 | 仅已接入的 Key Vault |
 | 40 | `KeyVault.KeyExpired` | 密钥已过期 | M9 | 严重 | 仅已接入的 Key Vault |
+| 41 | `AppGateway.CertExpiry` | App Gateway 证书到期 | M10 | 警告 / 严重 | 开启 M10 时 |
+| 42 | `AMR.Maintenance` | AMR 维护 | M11 | 警告 / 提示 / 已恢复 | 开启 M11 时 |
 
 > 中文名可以通过参数 `categoryNames` 覆盖（`modules/core/main.bicep` 中的 `defaultCategoryNames` 是内置默认值）。
 
 ---
 
-## 12. 默认行为变更记录（2026-11-02）
+## 14. 默认行为变更记录（2026-11-02）
 
 | 模块 | 变更 |
 |---|---|

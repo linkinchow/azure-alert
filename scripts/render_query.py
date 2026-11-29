@@ -43,6 +43,8 @@ def render(module, query_file, lookback):
         q = q.replace("__STATUSES__", kql_list(["Scheduled", "Started", "Completed", "Canceled"])).replace("__SOURCES__", kql_list(["Platform"]))
     if module == "m8-aks":
         q = q.replace("__KINDS__", kql_list(["OutOfSupport", "EOLSoon", "UpgradeScheduled", "UpgradeNotSucceeded"]))
+    if module == "m10-appgw-cert":
+        q = q.replace("__NOTICE_DAYS__", "30").replace("__URGENT_DAYS__", "7")
     return q.replace("__LOOKBACK__", lookback)
 
 

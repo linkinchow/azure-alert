@@ -51,6 +51,10 @@
     "stateGraceMinutes": {
       "type": "Int",
       "defaultValue": 60
+    },
+    "activityFailureExclusions": {
+      "type": "Object",
+      "defaultValue": {}
     }
   },
   "triggers": {
@@ -259,7 +263,7 @@
     },
     "Events": {
       "type": "Compose",
-      "inputs": "@if(outputs('Is_alert'), if(or(equals(outputs('Alert_category'), 'ServiceHealth.Push'), and(equals(outputs('Alert_category'), 'ResourceHealth'), contains(parameters('resourceHealthExcludedTitles'), coalesce(outputs('Body_obj')?['data']?['alertContext']?['properties']?['title'], '-')))), json('[]'), createArray(outputs('Normalize'))), if(outputs('Is_eventgrid'), body('Keyvault_standard'), coalesce(outputs('Body_obj')?['events'], json('[]'))))",
+      "inputs": "@if(outputs('Is_alert'), if(or(outputs('Af_excluded'), equals(outputs('Alert_category'), 'ServiceHealth.Push'), and(equals(outputs('Alert_category'), 'ResourceHealth'), contains(parameters('resourceHealthExcludedTitles'), coalesce(outputs('Body_obj')?['data']?['alertContext']?['properties']?['title'], '-')))), json('[]'), if(equals(outputs('Alert_category'), 'AMR.Maintenance'), createArray(outputs('Amr_event')), createArray(outputs('Normalize')))), if(outputs('Is_eventgrid'), body('Keyvault_standard'), coalesce(outputs('Body_obj')?['events'], json('[]'))))",
       "runAfter": {
         "Normalize": [
           "Succeeded"
@@ -268,6 +272,12 @@
           "Succeeded"
         ],
         "Validation_events": [
+          "Succeeded"
+        ],
+        "Af_excluded": [
+          "Succeeded"
+        ],
+        "Amr_event": [
           "Succeeded"
         ]
       }
@@ -1550,6 +1560,115 @@
         "Init_rs": [
           "Succeeded"
         ]
+      }
+    },
+    "Af_excluded_operations": {
+      "type": "Query",
+      "inputs": {
+        "from": "@coalesce(parameters('activityFailureExclusions')?['operations'], json('[]'))",
+        "where": "@equals(toLower(string(item())), toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['operationName'], outputs('Body_obj')?['data']?['alertContext']?['authorization']?['action'], '-')))"
+      },
+      "runAfter": {
+        "Normalize": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Af_excluded_codes": {
+      "type": "Query",
+      "inputs": {
+        "from": "@coalesce(parameters('activityFailureExclusions')?['errorCodes'], json('[]'))",
+        "where": "@or(contains(outputs('Status_text'), concat('\"code\":\"', string(item()), '\"')), contains(outputs('Status_text'), concat('\"code\": \"', string(item()), '\"')), equals(string(item()), coalesce(outputs('Body_obj')?['data']?['alertContext']?['subStatus'], '-')))"
+      },
+      "runAfter": {
+        "Af_excluded_operations": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Af_excluded_callers": {
+      "type": "Query",
+      "inputs": {
+        "from": "@coalesce(parameters('activityFailureExclusions')?['callers'], json('[]'))",
+        "where": "@equals(toLower(string(item())), toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['caller'], '-')))"
+      },
+      "runAfter": {
+        "Af_excluded_codes": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Af_excluded": {
+      "type": "Compose",
+      "inputs": "@and(equals(outputs('Alert_category'), 'ActivityFailure'), or(greater(length(body('Af_excluded_operations')), 0), greater(length(body('Af_excluded_codes')), 0), greater(length(body('Af_excluded_callers')), 0)))",
+      "runAfter": {
+        "Af_excluded_callers": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Amr_flags": {
+      "type": "Compose",
+      "runAfter": {
+        "Af_excluded": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "isEnd": "@contains(toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['operationName'], '')), '/resolved/')",
+        "desc": "@{coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventDescription'], outputs('Body_obj')?['data']?['alertContext']?['properties']?['details'], '')}",
+        "isMaint": "@contains(toLower(coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventDescription'], outputs('Body_obj')?['data']?['alertContext']?['properties']?['details'], '')), 'planned maintenance')"
+      }
+    },
+    "Amr_event": {
+      "type": "Compose",
+      "runAfter": {
+        "Amr_flags": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "schemaVersion": "1.0",
+        "eventId": "@{concat('amr:', coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventDataId'], guid()))}",
+        "source": {
+          "module": "M11-AMRMaintenance",
+          "channel": "ActionGroup",
+          "rawId": "@{outputs('Body_obj')?['data']?['alertContext']?['eventDataId']}"
+        },
+        "category": "AMR.Maintenance",
+        "severity": "@{if(and(outputs('Amr_flags')?['isMaint'], not(outputs('Amr_flags')?['isEnd'])), 'Warning', 'Informational')}",
+        "status": "@{if(outputs('Amr_flags')?['isEnd'], 'Resolved', 'New')}",
+        "initiator": "Platform",
+        "title": "@{concat(outputs('Alert_target_parts')[8], '：', if(outputs('Amr_flags')?['isMaint'], if(outputs('Amr_flags')?['isEnd'], '维护结束', '维护开始'), if(outputs('Amr_flags')?['isEnd'], '健康事件结束（维护类型未确认）', '健康事件开始（维护类型未确认）')))}",
+        "summary": "@{if(empty(outputs('Amr_flags')?['desc']), '（事件没有原文，无法确认是否为计划维护）', outputs('Amr_flags')?['desc'])}",
+        "time": {
+          "eventTime": "@{coalesce(outputs('Body_obj')?['data']?['alertContext']?['eventTimestamp'], outputs('Body_obj')?['data']?['essentials']?['firedDateTime'])}",
+          "detectedTime": "@{utcNow()}"
+        },
+        "resource": {
+          "id": "@{outputs('Alert_target')}",
+          "name": "@{outputs('Alert_target_parts')[8]}",
+          "type": "microsoft.cache/redisenterprise",
+          "subscriptionId": "@{outputs('Alert_target_parts')[2]}",
+          "resourceGroup": "@{outputs('Alert_target_parts')[4]}"
+        },
+        "display": [
+          {
+            "k": "阶段",
+            "v": "@{if(outputs('Amr_flags')?['isEnd'], '结束', '开始')}"
+          },
+          {
+            "k": "事件状态",
+            "v": "@{outputs('Body_obj')?['data']?['alertContext']?['status']}"
+          },
+          {
+            "k": "Event ID",
+            "v": "@{outputs('Body_obj')?['data']?['alertContext']?['eventDataId']}"
+          }
+        ],
+        "links": {
+          "portal": "@{concat('https://portal.azure.com/#@/resource', outputs('Alert_target'), '/overview')}"
+        }
       }
     }
   },

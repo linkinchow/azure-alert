@@ -16,6 +16,9 @@ param enableResourceHealth bool = true
 param enableMetric bool = true
 param enableActivityFailure bool = true
 
+@description('M11: Azure Managed Redis (redisEnterprise) maintenance start / end (Resource Health InProgress / Resolved, level Informational).')
+param enableAmrMaintenance bool = false
+
 @description('M3: activity log levels to alert on. Critical = platform-initiated unavailability.')
 param resourceHealthLevels array = [
   'Critical'
@@ -85,6 +88,45 @@ resource resourceHealth 'Microsoft.Insights/activityLogAlerts@2020-10-01' = if (
             field: 'status'
             equals: st
           }]
+        }
+      ]
+    }
+    actions: actions
+  }
+}
+
+// M11: AMR planned maintenance start / end. Informational level, so it does not overlap with M3 (Critical only).
+resource amrMaintenance 'Microsoft.Insights/activityLogAlerts@2020-10-01' = if (enableAmrMaintenance) {
+  name: '${prefix}-m11-amr-maintenance'
+  location: 'Global'
+  tags: tags
+  properties: {
+    enabled: true
+    description: 'azure-alert M11: Azure Managed Redis maintenance start / end (Resource Health InProgress / Resolved).'
+    scopes: [
+      watchScope
+    ]
+    condition: {
+      allOf: [
+        {
+          field: 'category'
+          equals: 'ResourceHealth'
+        }
+        {
+          field: 'resourceType'
+          equals: 'Microsoft.Cache/redisEnterprise'
+        }
+        {
+          anyOf: [
+            {
+              field: 'operationName'
+              equals: 'Microsoft.Resourcehealth/healthevent/InProgress/action'
+            }
+            {
+              field: 'operationName'
+              equals: 'Microsoft.Resourcehealth/healthevent/Resolved/action'
+            }
+          ]
         }
       ]
     }

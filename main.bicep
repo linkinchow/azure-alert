@@ -28,6 +28,8 @@ param modules object = {
   activityFailure: true
   aks: true
   keyVaultExpiry: false
+  appGatewayCert: false
+  amrMaintenance: false
 }
 
 @secure()
@@ -106,7 +108,10 @@ param feishuMaxAttempts int = 8
 @description('Repeat suppression (M3 / M7 and M1 planned maintenance by default): the same alert (resource + category + title) is sent at once (twice within 24 hours), then at most once a day for 7 days, once a week for 4 weeks, then once a month; it starts over after 3 days without an occurrence. Needs a storage account in the central resource group. Example: { "enabled": false } or { "categories": ["ResourceHealth"], "quietDays": 7 }. Only the fields given override the defaults.')
 param repeatSuppression object = {}
 
-var anyPush = (modules.?resourceHealth ?? false) || (modules.?metric ?? false) || (modules.?activityFailure ?? false)
+@description('M7 exclusions: activity failures that are not sent, e.g. { "operations": ["Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action"], "errorCodes": ["AuthorizationFailed"], "callers": ["deploy-bot@contoso.com"] }. Any match drops the alert. Operations and callers are case-insensitive, error codes exact.')
+param activityFailureExclusions object = {}
+
+var anyPush = (modules.?resourceHealth ?? false) || (modules.?metric ?? false) || (modules.?activityFailure ?? false) || (modules.?amrMaintenance ?? false)
 
 var alertCategoryMap = union(
   {
@@ -114,6 +119,7 @@ var alertCategoryMap = union(
     // Removed rule (version of 2026-11-14 only): if it is still there, its events map to ResourceHealth and the Router drops them.
     '${prefix}-m3-resource-health-recovery': 'ResourceHealth'
     '${prefix}-m7-activity-failure': 'ActivityFailure'
+    '${prefix}-m11-amr-maintenance': 'AMR.Maintenance'
   },
   toObject(metricRegions, r => '${prefix}-m4-vm-cpu-${r}', r => 'Metric.VmCpu'),
   toObject(metricRegions, r => '${prefix}-m4-vm-datadisk-bw-${r}', r => 'Metric.DataDiskBandwidth')
@@ -140,6 +146,7 @@ module core 'modules/core/main.bicep' = {
     feishuMaxAttempts: feishuMaxAttempts
     repeatSuppression: repeatSuppression
     deployedAt: deploymentTime
+    activityFailureExclusions: activityFailureExclusions
   }
 }
 
@@ -246,6 +253,23 @@ module m8 'modules/m8-aks/main.bicep' = if (modules.?aks ?? false) {
   }
 }
 
+module m10 'modules/m10-appgw-cert/main.bicep' = if (modules.?appGatewayCert ?? false) {
+  name: '${prefix}-m10'
+  scope: rg
+  params: {
+    prefix: prefix
+    location: location
+    tags: tags
+    identityId: core.outputs.identityId
+    routerName: core.outputs.routerName
+    actionGroupId: core.outputs.actionGroupId
+    argScope: argScope
+    excludedSubscriptionIds: excludedSubscriptionIds
+    deployedAt: deploymentTime
+    enabled: pullEnabled
+  }
+}
+
 module pushRg 'modules/shared/resource-group.bicep' = [for sub in (anyPush ? union(pushSubscriptionIds, []) : []): {
   name: '${prefix}-push-rg-${uniqueString(sub)}'
   scope: subscription(sub)
@@ -270,6 +294,7 @@ module push 'modules/push/main.bicep' = [for (sub, i) in (anyPush ? union(pushSu
     enableResourceHealth: modules.?resourceHealth ?? false
     enableMetric: modules.?metric ?? false
     enableActivityFailure: modules.?activityFailure ?? false
+    enableAmrMaintenance: modules.?amrMaintenance ?? false
     metricRegions: metricRegions
     cpuThreshold: cpuThreshold
     dataDiskBandwidthThreshold: dataDiskBandwidthThreshold

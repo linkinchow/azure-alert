@@ -1,0 +1,61 @@
+resources
+| where type =~ 'microsoft.network/applicationgateways'
+| extend agwId = id, agwName = name, rg = resourceGroup, subId = subscriptionId, region = location, p = properties
+// One row per certificate ck: listener (SSL) certificates, trusted root certificates (backend TLS), trusted client certificates (mTLS).
+| extend ckinds = dynamic(['ssl', 'troot', 'tclient'])
+| mv-expand ck = ckinds
+| extend ck = tostring(ck)
+| extend certs = case(ck == 'ssl', p.sslCertificates, ck == 'troot', p.trustedRootCertificates, p.trustedClientCertificates),
+    refs = case(ck == 'ssl', array_concat(coalesce(p.httpListeners, dynamic([])), coalesce(p.listeners, dynamic([]))),
+        ck == 'troot', array_concat(coalesce(p.backendHttpSettingsCollection, dynamic([])), coalesce(p.backendSettingsCollection, dynamic([]))),
+        coalesce(p.sslProfiles, dynamic([])))
+| mv-expand c = certs
+| extend certId = tolower(tostring(c.id)), certName = tostring(c.name),
+    certData = iff(ck == 'ssl', tostring(c.properties.publicCertData), tostring(c.properties.data))
+// Certificates referenced from Key Vault carry no certificate data here (covered by M9).
+| where isnotempty(certData)
+// Only certificates in use: referenced by a listener / backend setting / SSL profile.
+| mv-expand r = refs
+| extend refIds = case(ck == 'ssl', pack_array(r.properties.sslCertificate), ck == 'troot', r.properties.trustedRootCertificates, r.properties.trustedClientCertificates)
+| mv-expand ref = refIds
+| where tolower(tostring(ref.id)) == certId
+| summarize usedBy = make_set(tostring(r.name), 20) by agwId, agwName, rg, subId, region, ck, certId, certName, certData
+// Each certificate in the chain: notBefore / notAfter (UTCTime) followed by the subject CN; the earliest notAfter decides.
+| mv-expand v = extract_all(@'(?s)\x17\x0d(\d{12})Z\x17\x0d(\d{12})Z.{0,200}?\x55\x04\x03[\x0c\x13](.)(.{1,64})', make_string(base64_decode_toarray(certData)))
+| extend na = tostring(v[1]), cn = substring(tostring(v[3]), 0, toint(to_utf8(tostring(v[2]))[0]))
+| extend notAfter = todatetime(strcat('20', substring(na, 0, 2), '-', substring(na, 2, 2), '-', substring(na, 4, 2), 'T', substring(na, 6, 2), ':', substring(na, 8, 2), ':', substring(na, 10, 2), 'Z'))
+| where isnotnull(notAfter)
+| summarize arg_min(notAfter, cn), chainCount = count() by agwId, agwName, rg, subId, region, ck, certId, certName, usedBy = tostring(usedBy)
+| extend daysLeft = toint(floor((notAfter - now()) / 1d, 1))
+| extend stage = case(notAfter <= now(), 'Expired', notAfter <= now() + __URGENT_DAYS__d, 'Urgent', notAfter <= now() + __NOTICE_DAYS__d, 'Notice', '')
+| where isnotempty(stage)
+| join kind=leftouter (resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subId = subscriptionId, subName = name) on subId
+| extend kindCn = case(ck == 'ssl', '监听器证书', ck == 'troot', '受信任根证书', '受信任客户端证书'),
+    usedLabel = case(ck == 'ssl', '使用该证书的监听器', ck == 'troot', '使用该证书的后端设置', '使用该证书的 SSL 配置文件'),
+    expBj = format_datetime(notAfter + 8h, 'yyyy-MM-dd HH:mm'), expDay = format_datetime(notAfter + 8h, 'yyyy-MM-dd')
+| extend eventId = strcat('agcert:', tolower(agwId), ':', ck, ':', tolower(certName), ':', format_datetime(notAfter, 'yyyyMMddHHmmss'), ':', stage,
+    iff(stage == 'Expired', strcat(':', format_datetime(startofmonth(now()), 'yyyy-MM')), ''))
+| extend event = pack(
+    'schemaVersion', '1.0',
+    'eventId', eventId,
+    'source', pack('module', 'M10-AppGatewayCert', 'channel', 'ARG', 'rawId', certId),
+    'category', 'AppGateway.CertExpiry',
+    'severity', iff(stage == 'Notice', 'Warning', 'Critical'),
+    'status', 'New',
+    'initiator', 'Customer',
+    'title', strcat(agwName, '：', kindCn, ' ', certName, iff(stage == 'Expired', strcat(' 已于 ', expDay, ' 过期'), strcat(' 将于 ', expDay, ' 过期（剩 ', iff(daysLeft < 1, '不足 1 天', strcat(tostring(daysLeft), ' 天')), '）'))),
+    'summary', strcat('App Gateway ', agwName, ' 的', kindCn, ' ', certName, '（CN：', cn, '）', iff(stage == 'Expired', '已于 ', '将于 '), expBj, '（北京时间）过期',
+        iff(chainCount > 1, strcat('（证书链共 ', tostring(chainCount), ' 张，按最早到期的一张计算）'), ''),
+        iff(stage == 'Expired', '。已过期的证书会导致对应的 HTTPS 连接失败，请尽快更换。之后每月提醒一次，直到证书更换。', '。请在到期前更换证书。')),
+    'time', pack('eventTime', now()),
+    'resource', pack('id', agwId, 'type', 'microsoft.network/applicationgateways', 'name', agwName, 'subscriptionId', subId, 'subscriptionName', subName, 'resourceGroup', rg, 'region', region),
+    'details', pack('certificateKind', ck, 'certificateName', certName, 'commonName', cn, 'notAfter', notAfter, 'daysLeft', daysLeft, 'stage', stage, 'chainCount', chainCount),
+    'display', pack_array(
+        pack('k', '证书类型', 'v', kindCn),
+        pack('k', '证书名', 'v', certName),
+        pack('k', '证书 CN', 'v', cn),
+        pack('k', '过期时间（北京时间）', 'v', expBj),
+        pack('k', '剩余天数', 'v', iff(stage == 'Expired', '已过期', tostring(max_of(daysLeft, 0)))),
+        pack('k', usedLabel, 'v', strcat_array(todynamic(usedBy), '、'))),
+    'links', pack('portal', strcat('https://portal.azure.com/#@/resource', agwId, '/overview')))
+| project eventId, event

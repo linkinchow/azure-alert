@@ -58,7 +58,7 @@
             "name": "modules",
             "type": "Microsoft.Common.DropDown",
             "label": "要部署的告警模块",
-            "toolTip": "默认全选。M3 / M4 / M7 会在\"范围与权限\"一步选择的订阅里建告警规则；其余模块通过 Azure Resource Graph 轮询。",
+            "toolTip": "默认勾选 M1～M8；M9～M11 按需勾选。M3 / M4 / M7 / M11 会在\"范围与权限\"一步选择的订阅里建告警规则；其余模块通过 Azure Resource Graph 轮询。",
             "multiselect": true,
             "selectAll": true,
             "multiLine": true,
@@ -134,6 +134,16 @@
                   "label": "M9 Key Vault 到期提醒",
                   "description": "证书、机密、密钥到期前 30 天和过期时提醒。为下一步选中的现有 Key Vault 建 Event Grid 订阅，部署人需要对这些 Key Vault 所在资源组有 Event Grid 写权限；以后新建的 Key Vault 按文档接入。",
                   "value": "keyVaultExpiry"
+                },
+                {
+                  "label": "M10 App Gateway 证书到期",
+                  "description": "App Gateway 上直接上传的证书（监听器证书、受信任根证书、受信任客户端证书）到期前 30 天、7 天各提醒一次，过期后每月提醒一次。只检查正在使用的证书；引用 Key Vault 的证书由 M9 负责。",
+                  "value": "appGatewayCert"
+                },
+                {
+                  "label": "M11 AMR 维护提醒",
+                  "description": "Azure Managed Redis 计划维护开始和结束时各发一张卡片。在\"范围与权限\"一步选择的订阅里各建一条活动日志告警规则。",
+                  "value": "amrMaintenance"
                 }
               ],
               "required": true
@@ -169,7 +179,7 @@
             "visible": true,
             "options": {
               "style": "Info",
-              "text": "想把不同告警发到不同的飞书群，就在下面对应的分类后面填上该群的 webhook，不填的发到上面的默认 webhook。ServiceHealth = M1 服务健康，Flash = M2 VM 平台事件，ResourceHealth = M3 资源健康，Metric = M4 指标，Quota = M5 配额，ScheduledEvent = M6 计划事件，ActivityFailure = M7 操作失败，AKS = M8 AKS，KeyVault = M9 Key Vault 到期提醒，SelfMonitor = 告警系统自检。点击查看完整说明和示例。",
+              "text": "想把不同告警发到不同的飞书群，就在下面对应的分类后面填上该群的 webhook，不填的发到上面的默认 webhook。ServiceHealth = M1 服务健康，Flash = M2 VM 平台事件，ResourceHealth = M3 资源健康，Metric = M4 指标，Quota = M5 配额，ScheduledEvent = M6 计划事件，ActivityFailure = M7 操作失败，AKS = M8 AKS，KeyVault = M9 Key Vault 到期提醒，AppGateway = M10 App Gateway 证书到期，AMR = M11 AMR 维护，SelfMonitor = 告警系统自检。点击查看完整说明和示例。",
               "uri": "https://github.com/linkinchow/azure-alert#多个飞书群按分类路由"
             }
           },
@@ -178,7 +188,7 @@
             "type": "Microsoft.Common.TextBox",
             "label": "按分类路由（可选）",
             "toolTip": "留空的分类发到默认 webhook。要把某个小类单独发到一个群，可以再加一行，例如 \"Flash.HostFailure\": \"https://...\"；完整分类名优先于模块前缀。[完整说明和示例](https://github.com/linkinchow/azure-alert#多个飞书群按分类路由)",
-            "defaultValue": "{\n  \"ServiceHealth\": \"\",\n  \"Flash\": \"\",\n  \"ResourceHealth\": \"\",\n  \"Metric\": \"\",\n  \"Quota\": \"\",\n  \"ScheduledEvent\": \"\",\n  \"ActivityFailure\": \"\",\n  \"AKS\": \"\",\n  \"KeyVault\": \"\",\n  \"SelfMonitor\": \"\"\n}",
+            "defaultValue": "{\n  \"ServiceHealth\": \"\",\n  \"Flash\": \"\",\n  \"ResourceHealth\": \"\",\n  \"Metric\": \"\",\n  \"Quota\": \"\",\n  \"ScheduledEvent\": \"\",\n  \"ActivityFailure\": \"\",\n  \"AKS\": \"\",\n  \"KeyVault\": \"\",\n  \"AppGateway\": \"\",\n  \"AMR\": \"\",\n  \"SelfMonitor\": \"\"\n}",
             "multiLine": true,
             "constraints": {
               "required": true,
@@ -270,7 +280,7 @@
           {
             "name": "pushSubscriptionIds",
             "type": "Microsoft.Common.DropDown",
-            "label": "部署 M3 / M4 / M7 告警规则的订阅",
+            "label": "部署 M3 / M4 / M7 / M11 告警规则的订阅",
             "multiselect": true,
             "selectAll": true,
             "filter": true,
@@ -279,7 +289,21 @@
               "allowedValues": "[map(steps('scope').subscriptionsApi.value, (item) => parse(concat('{\"label\":\"', item.displayName, ' (', item.subscriptionId, ')\",\"value\":\"', item.subscriptionId, '\"}')))]",
               "required": true
             },
-            "toolTip": "M3 / M4 / M7 的告警规则会建在这些订阅里，监控整个订阅。"
+            "toolTip": "M3 / M4 / M7 / M11 的告警规则会建在这些订阅里，监控整个订阅。"
+          },
+          {
+            "name": "activityFailureExclusions",
+            "type": "Microsoft.Common.TextBox",
+            "label": "M7 排除规则（可选）",
+            "toolTip": "命中任意一项的操作失败不发送。operations：操作名（不区分大小写）；errorCodes：错误码（区分大小写）；callers：调用方 UPN 或对象 ID（不区分大小写）。例如 {\"operations\": [\"Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action\"], \"errorCodes\": [\"AuthorizationFailed\"], \"callers\": []}。[说明](https://github.com/linkinchow/azure-alert/blob/main/docs/alert-catalog.md#8-m7-资源操作失败)",
+            "defaultValue": "{\n  \"operations\": [],\n  \"errorCodes\": [],\n  \"callers\": []\n}",
+            "multiLine": true,
+            "visible": "[contains(steps('modules').modules, 'activityFailure')]",
+            "constraints": {
+              "required": false,
+              "regex": "^\\s*\\{[\\s\\S]*\\}\\s*$",
+              "validationMessage": "请输入 JSON 对象：键用英文双引号，最后一项后面不要加逗号"
+            }
           },
           {
             "name": "metricRegions",
@@ -423,7 +447,9 @@
         "scheduledEvents": "[contains(steps('modules').modules, 'scheduledEvents')]",
         "activityFailure": "[contains(steps('modules').modules, 'activityFailure')]",
         "aks": "[contains(steps('modules').modules, 'aks')]",
-        "keyVaultExpiry": "[contains(steps('modules').modules, 'keyVaultExpiry')]"
+        "keyVaultExpiry": "[contains(steps('modules').modules, 'keyVaultExpiry')]",
+        "appGatewayCert": "[contains(steps('modules').modules, 'appGatewayCert')]",
+        "amrMaintenance": "[contains(steps('modules').modules, 'amrMaintenance')]"
       },
       "defaultWebhook": "[steps('notify').defaultWebhook]",
       "webhooks": "[parse(steps('notify').webhookOverrides)]",
@@ -438,7 +464,8 @@
       "cpuThreshold": "[int(steps('scope').cpuThreshold)]",
       "dataDiskBandwidthThreshold": "[int(steps('scope').dataDiskBandwidthThreshold)]",
       "keyVaultIds": "[if(contains(steps('modules').modules, 'keyVaultExpiry'), coalesce(steps('keyvault').keyVaultIds, parse('[]')), parse('[]'))]",
-      "repeatSuppression": "[parse(concat('{\"enabled\":', if(equals(steps('notify').repeatSuppression, 'yes'), 'true', 'false'), '}'))]"
+      "repeatSuppression": "[parse(concat('{\"enabled\":', if(equals(steps('notify').repeatSuppression, 'yes'), 'true', 'false'), '}'))]",
+      "activityFailureExclusions": "[if(contains(steps('modules').modules, 'activityFailure'), parse(coalesce(steps('scope').activityFailureExclusions, '{}')), parse('{}'))]"
     }
   }
 }

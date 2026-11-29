@@ -19,6 +19,8 @@
 | M7 Activity 失败 | Activity Log | 每个订阅一条 activity log alert | ✅ |
 | M8 AKS 平台事件 | ARG `containerserviceeventresources` | Pull，每 5 分钟 | ✅ |
 | M9 Key Vault 到期提醒（证书 / 机密 / 密钥） | Key Vault 的 Event Grid 事件 | 每个 Key Vault 一个事件订阅，推送到 Router；见 [docs/keyvault-expiry.md](docs/keyvault-expiry.md) | 不选（需要额外权限） |
+| M10 App Gateway 证书到期 | ARG（解析 App Gateway 上传的证书） | Pull，每 6 小时；30 天、7 天各提醒一次，过期后每月一次 | 不选 |
+| M11 AMR 维护（Azure Managed Redis） | Activity Log | 每个订阅一条 activity log alert，维护开始 / 结束各一张卡片 | 不选 |
 | 重复告警降频 | — | M3 / M7 同一告警反复出现时逐步降频（每天 → 每周 → 每月），状态存在中心资源组的存储表里（不开放公网）；见 [docs/repeat-suppression.md](docs/repeat-suppression.md) | 开 |
 | 自监控 | Logic App `RunsFailed` 指标 | 每个 workflow 一条 metric alert，分类为 `SelfMonitor` | 随 core / 模块部署 |
 | 数据落地（可选） | — | Log Analytics 自定义表 `AzureAlertEvents_CL`（DCR + Logs Ingestion API） | `sinkEnabled=false` |
@@ -34,7 +36,8 @@ modules/shared/               通用 ARG 轮询 Logic App、角色分配、资�
 modules/m1-service-health/    query.kql + main.bicep
 modules/m2-flash/             query-vm.kql / query-vmss.kql + rules.json（annotation 分类表）+ main.bicep
 modules/m5-quota/  modules/m8-aks/
-modules/push/                 M3 / M4 / M7 告警规则（部署到每个推送订阅）
+modules/push/                 M3 / M4 / M7 / M11 告警规则（部署到每个推送订阅）
+modules/m10-appgw-cert/       M10 App Gateway 证书到期（query.kql + main.bicep）
 scripts/                      查询渲染、测试辅助、MG 授权脚本
 test/                         测试参数（webhook 放在 *.local.json，不提交）
 ```
@@ -66,10 +69,11 @@ test/                         测试参数（webhook 放在 *.local.json，不�
    | 参数 | 说明 |
    |---|---|
    | `readerScope` | `subscription`（默认，对 `readerSubscriptionIds` 中的订阅授予 Reader）或 `none`。选 `none` 时，部署后执行 `scripts/grant-reader-mg.sh <mg> <identityPrincipalId>` 在管理组上授权，新订阅会自动纳入 |
-   | `pushSubscriptionIds` | 需要部署 M3 / M4 / M7 告警规则的订阅列表 |
+   | `pushSubscriptionIds` | 需要部署 M3 / M4 / M7 / M11 告警规则的订阅列表 |
    | `metricRegions` | M4 多资源 metric 规则的区域列表 |
    | `bootstrapSilent` | 默认 `true`：全新部署后，每个 Pull 模块从第一次成功运行起 30 分钟内只记录指纹、不发送（每次回看 24 小时），避免把历史事件一次性推进群。重新部署、更新模板不会再次静默 |
    | `feishuMaxAttempts` | 默认 `8`：飞书限流时每条消息最多发送几次（见下文"飞书限流"） |
+   | `activityFailureExclusions` | M7 排除规则：命中的操作名、错误码或调用方不发送，见 [docs/alert-catalog.md](docs/alert-catalog.md) 的 M7 一节 |
    | `repeatSuppression` | 默认开启：M3 / M7 重复告警降频，例如 `{ "enabled": false }` 关闭。字段见 [docs/repeat-suppression.md](docs/repeat-suppression.md) |
 
 ### 命令行部署
@@ -125,16 +129,18 @@ az deployment sub create -l eastus2 -n azure-alert -f main.bicep -p @deploy.loca
 | `scheduledEvents` | M6 计划事件（需要先满足先决条件，见 `modules/m6-scheduled-events/README.md`） |
 | `activityFailure` | M7 资源操作失败 |
 | `aks` | M8 AKS |
+| `appGatewayCert` | M10 App Gateway 证书到期（默认 `false`） |
+| `amrMaintenance` | M11 AMR 维护（默认 `false`；规则建在 `pushSubscriptionIds` 的订阅里） |
 | `keyVaultExpiry` | M9 Key Vault 到期提醒（默认 `false`；要接入的现有 Key Vault 填在 `keyVaultIds`，见 [docs/keyvault-expiry.md](docs/keyvault-expiry.md)） |
 
-上面的例子不部署 M4 和 M7。不传 `modules` 时全部部署。
+上面的例子不部署 M4 和 M7。不传 `modules` 时用默认值：M1～M8 部署，M9～M11 不部署。
 
 **其他说明：**
 
 - 订阅相关的三个参数：
   - `readerSubscriptionIds`：给告警系统的托管身份授予 Reader 的订阅；
   - `argScope`：Pull 模块（M1 / M2 / M5 / M6 / M8）查询的订阅，通常和上面相同；
-  - `pushSubscriptionIds`：建 M3 / M4 / M7 告警规则的订阅。
+  - `pushSubscriptionIds`：建 M3 / M4 / M7 / M11 告警规则的订阅。
   - 都不传时，默认只用当前订阅。
 - 只临时改某个参数时，可以在参数文件后面再加 `-p`，后出现的为准。例如 bash 下：`-p @deploy.local.json -p modules='{"serviceHealth":true,"flash":true}'`。PowerShell 的引号规则不同，建议直接改参数文件。
 - 多个飞书群的写法见[多个飞书群（按分类路由）](#多个飞书群按分类路由)，填在 `webhooks` 里。
@@ -284,6 +290,8 @@ python scripts/remove-module.py --prefix aa --resource-group rg-azure-alert --mo
 | M6 | Logic App `<前缀>-m6-scheduled-events`，指标告警 `<前缀>-m6-scheduled-events-runs-failed` |
 | M7 | 活动日志告警 `<前缀>-m7-activity-failure`（每个推送订阅一条） |
 | M8 | Logic App `<前缀>-m8-aks`，指标告警 `<前缀>-m8-aks-runs-failed` |
+| M10 | Logic App `<前缀>-m10-appgw-cert`，指标告警 `<前缀>-m10-appgw-cert-runs-failed` |
+| M11 | 活动日志告警 `<前缀>-m11-amr-maintenance`（每个推送订阅一条） |
 | M9 | 每个已接入 Key Vault 上的事件订阅 `<前缀>-kv-expiry`：用 `python scripts/kv-expiry-subscribe.py --remove --apply` 删除（`remove-module.py` 不处理 M9） |
 
 删除后再部署时，把对应模块设为 `false`（门户里不勾），就不会再建出来。

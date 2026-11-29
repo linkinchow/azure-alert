@@ -50,7 +50,7 @@ else:
 
 # 3. Queries render completely.
 queries = [('m1-service-health', 'query.kql'), ('m2-flash', 'query-vm.kql'), ('m2-flash', 'query-vmss.kql'), ('m5-quota', 'query.kql'),
-           ('m6-scheduled-events', 'query.kql'), ('m8-aks', 'query.kql')]
+           ('m6-scheduled-events', 'query.kql'), ('m8-aks', 'query.kql'), ('m10-appgw-cert', 'query.kql')]
 for module, query in queries:
     left = sorted(set(re.findall(r'__[A-Z_]+__', render(module, query, '2h'))))
     if left:
