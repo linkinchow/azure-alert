@@ -322,71 +322,72 @@ Flash 的分类和级别由 `modules/m2-flash/rules.json` 按 annotationName 决
 | 49 | tooltip | 所有资源名的前缀，例如 aa-router、aa-m1-service-health。同一订阅里部署多套时用不同前缀区分。 |
 | 55 | 步骤 | 告警模块 |
 | 60 | label | 要部署的告警模块 |
-| 61 | tooltip | 默认勾选 M1～M8；M9～M11 按需勾选。M3 / M4 / M7 / M11 会在"范围与权限"一步选择的订阅里建告警规则；其余模块通过 Azure Resource Graph 轮询。 |
+| 61 | tooltip | 默认都不勾选，请按需选择（至少一个）。M3 / M4 / M7 / M11 会在"范围与权限"一步选择的订阅里建告警规则；M9 要在下一步选择 Key Vault；其余模块通过 Azure Resource Graph 轮询，只需要读取权限。 |
 | 61 | 步骤 | 范围与权限 |
-| 94 | 选项 | M1 服务健康 |
-| 95 | 选项说明 | 服务问题、计划内维护、健康公告、安全公告、账单通知。每分钟查询一次 Azure Resource Graph。 |
-| 99 | 选项 | M2 Project Flash（VM / VMSS 平台事件） |
-| 100 | 选项说明 | 主机故障、硬件降级、热迁移、计划内冻结 / 维护、虚拟机崩溃、存储断连、预配超时、Spot 抢占。VM 和 VMSS 各一个 Logic App。 |
-| 104 | 选项 | M3 资源健康（全资源类型） |
-| 105 | 选项说明 | 所有资源类型的平台发起的不可用 / 降级（活动日志 level 为 Critical）。在每个选中的订阅里建一条活动日志告警规则。 |
-| 109 | 选项 | M4 指标示例（CPU、数据盘带宽） |
-| 110 | 选项说明 | 多资源指标告警示例：VM CPU 使用率、数据盘带宽使用率，阈值在"范围与权限"一步设置。每个区域一条规则。 |
-| 114 | 选项 | M5 计算配额 |
-| 115 | 选项说明 | 计算配额使用率达到 80% / 90% / 95% 时提醒。 |
-| 119 | 选项 | M6 计划事件（需先决条件） |
-| 120 | 选项说明 | VM / VMSS 维护的事前通知（重启、重新部署、冻结、抢占、终止）。订阅和 VM 需要先满足先决条件，见 modules/m6-scheduled-events/README.md。 |
-| 124 | 选项 | M7 资源操作失败 |
-| 125 | 选项说明 | 所有资源、所有操作中 level 为 Error / Critical 的失败（容量不足、配额不足、策略拒绝等会自动归类）。自动化调用多的环境量可能很大。 |
-| 129 | 选项 | M8 AKS 升级与版本到期 |
-| 130 | 选项说明 | AKS 自动升级的计划和失败、Kubernetes 版本即将到期 / 已超出支持期。 |
-| 134 | 选项 | M9 Key Vault 到期提醒 |
-| 135 | 选项说明 | 证书、机密、密钥到期前 30 天和过期时提醒。为下一步选中的现有 Key Vault 建 Event Grid 订阅，部署人需要对这些 Key Vault 所在资源组有 Event Grid 写权限；以后新建的 Key Vault 按文档接入。 |
-| 139 | 选项 | M10 App Gateway 证书到期 |
-| 140 | 选项说明 | App Gateway 上直接上传的证书（监听器证书、受信任根证书、受信任客户端证书）到期前 30 天、7 天各提醒一次，过期后每月提醒一次。只检查正在使用的证书；引用 Key Vault 的证书由 M9 负责。 |
-| 144 | 选项 | M11 AMR 维护提醒 |
-| 145 | 选项说明 | Azure Managed Redis 计划维护开始和结束时各发一张卡片。在"范围与权限"一步选择的订阅里各建一条活动日志告警规则。 |
-| 157 | 步骤 | 飞书通知 |
-| 163 | label | 默认飞书 webhook |
-| 164 | label | 再次输入默认飞书 webhook（不显示） |
-| 169 | 校验提示 | 请输入飞书 / Lark 自定义机器人 webhook |
-| 174 | tooltip | 飞书群自定义机器人的 webhook 地址。没有在"按分类路由"里单独指定的告警都发到这里。 |
-| 182 | 说明框 | 想把不同告警发到不同的飞书群，就在下面对应的分类后面填上该群的 webhook，不填的发到上面的默认 webhook。ServiceHealth = M1 服务健康，Flash = M2 VM 平台事件，ResourceHealth = M3 资源健康，Metric = M4 指标，Quota = M5 配额，ScheduledEvent = M6 计划事件，ActivityFailure = M7 操作失败，AKS = M8 AKS，KeyVault = M9 Key Vault 到期提醒，AppGateway = M10 App Gateway 证书到期，AMR = M11 AMR 维护，SelfMonitor = 告警系统自检。点击查看完整说明和示例。 |
-| 189 | label | 按分类路由（可选） |
-| 190 | tooltip | 留空的分类发到默认 webhook。要把某个小类单独发到一个群，可以再加一行，例如 "Flash.HostFailure": "https://..."；完整分类名优先于模块前缀。[完整说明和示例](https://github.com/linkinchow/azure-alert#多个飞书群按分类路由) |
-| 196 | 校验提示 | 请输入 JSON 对象：键用英文双引号，最后一项后面不要加逗号 |
-| 202 | label | 重复告警降频（M3 资源健康、M7 操作失败、M1 计划内维护） |
-| 203 | 选项 | 开启（推荐） |
-| 204 | tooltip | 同一资源的同一告警（或同一个计划维护公告）反复出现时逐步降低提醒频率：24 小时内前 2 次照发，之后每天最多一次，7 天后每周一次，再 4 周后每月一次；连续 3 天没再出现就重新计数。会在中心资源组新建一个存储账户保存状态（不开放公网，只允许 Router 访问）。[说明](https://github.com/linkinchow/azure-alert/blob/main/docs/repeat-suppression.md) |
-| 212 | 选项 | 关闭 |
-| 236 | label | ARG 读取权限（Reader）授予方式 |
-| 237 | 选项 | 按订阅授予 |
-| 245 | 选项 | 不授予（部署后用 scripts/grant-reader-mg.sh 在管理组上授予） |
-| 250 | tooltip | Pull 模块（M1 / M2 / M5 / M6 / M8）需要对被监控的订阅有 Reader 权限。按订阅授予会在每个选中的订阅上授予；也可以部署后在管理组上统一授予。 |
-| 255 | label | 要告警的订阅（Pull 模块读取范围，授予 Reader） |
-| 264 | tooltip | 这些订阅会给告警托管身份授予 Reader，Pull 模块只读取这些订阅。 |
-| 269 | label | 排除的订阅（可选） |
-| 278 | tooltip | 在管理组上授权时，管理组下不想告警的订阅。 |
-| 283 | label | 部署 M3 / M4 / M7 / M11 告警规则的订阅 |
-| 292 | tooltip | M3 / M4 / M7 / M11 的告警规则会建在这些订阅里，监控整个订阅。 |
-| 297 | label | M7 排除规则（可选） |
-| 298 | tooltip | 命中任意一项的操作失败不发送。operations：操作名（不区分大小写）；errorCodes：错误码（区分大小写）；callers：调用方 UPN 或对象 ID（不区分大小写）。例如 {"operations": ["Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action"], "errorCodes": ["AuthorizationFailed"], "callers": []}。[说明](https://github.com/linkinchow/azure-alert/blob/main/docs/alert-catalog.md#8-m7-资源操作失败) |
-| 311 | label | M4 metric 规则的区域（逗号分隔，例如 eastus2,westus3） |
-| 316 | 校验提示 | 区域名用逗号分隔，例如 eastus2,westus3 |
-| 318 | tooltip | M4 指标规则按区域创建，多个区域用逗号分隔，例如 eastus2,westus3。 |
-| 323 | label | M4 CPU 告警阈值（%，5 分钟平均） |
-| 325 | tooltip | 平台 CPU 指标在部分规格上到不了 100%（实测 D2s_v5 最高 83.3%），建议 80。 |
-| 329 | 校验提示 | 1-100 的整数 |
-| 335 | label | M4 数据盘带宽使用率告警阈值（%，5 分钟平均） |
-| 346 | label | 首次运行静默（不推送历史事件） |
-| 348 | tooltip | 建议勾选：首次运行只记录当前已有的事件，不把历史事件一次性推进群。 |
-| 356 | 选项 | 否 |
-| 366 | label | 事件落地到 Log Analytics 自定义表 AzureAlertEvents_CL |
-| 368 | tooltip | 把标准事件同时写入 Log Analytics 自定义表 AzureAlertEvents_CL，便于以后统计和分析。会新建一个工作区。 |
-| 395 | 说明框 | 没有勾选 M9 Key Vault 到期提醒，这一步不需要填写，直接点"下一步"。 |
-| 404 | 说明框 | 选择要接入到期提醒的现有 Key Vault（列出当前账号能看到的所有订阅里的 Key Vault）。部署时会在每个选中的 Key Vault 上建一个事件订阅（<前缀>-kv-expiry），Event Grid 会在 Key Vault 所在资源组自动创建或复用它的系统主题，不改动 Key Vault 本身。部署人需要对这些资源组有 Event Grid 写权限（EventGrid Contributor 或 Contributor），没有权限的请不要勾选。以后新建的 Key Vault 用脚本或门户接入，点击查看说明。 |
-| 422 | label | 要接入的 Key Vault |
-| 427 | tooltip | 列出当前账号能看到的所有订阅里的 Key Vault，每项下方显示资源组和订阅 ID。可以搜索，也可以全选。 |
+| 69 | 选项 | M1 服务健康 |
+| 70 | 选项说明 | 服务问题、计划内维护、健康公告（含退役）、安全公告、账单通知。适合所有客户。每分钟查询一次 Azure Resource Graph。 |
+| 74 | 选项 | M2 Project Flash（VM / VMSS 平台事件） |
+| 75 | 选项说明 | 单台 VM / VMSS 实例的平台事件：主机故障、硬件降级、热迁移、计划内冻结 / 维护、崩溃、存储断连、Spot 抢占等。适合有 VM / VMSS 的客户。 |
+| 79 | 选项 | M3 资源健康（全资源类型） |
+| 80 | 选项说明 | 所有资源类型的平台发起的不可用 / 降级。适合所有客户。在每个选中的订阅里建一条活动日志告警规则。 |
+| 84 | 选项 | M4 指标示例（CPU、数据盘带宽） |
+| 85 | 选项说明 | 多资源指标告警示例：VM CPU 使用率、数据盘带宽使用率，阈值在"范围与权限"一步设置。适合想要基础 VM 指标告警、又没有自己的监控的客户。每个区域一条规则。 |
+| 89 | 选项 | M5 计算配额 |
+| 90 | 选项说明 | 计算配额使用率达到 80% / 90% / 95% 时提醒。适合经常扩容、容易碰到配额上限的客户。 |
+| 94 | 选项 | M6 计划事件（需先决条件） |
+| 95 | 选项 | 否 |
+| 95 | 选项说明 | VM / VMSS 维护前的事前通知（重启、重新部署、冻结、抢占、终止）。需要先在订阅和 VM 上开启先决条件，见 modules/m6-scheduled-events/README.md，否则不会有任何告警。 |
+| 99 | 选项 | M7 资源操作失败 |
+| 100 | 选项说明 | 所有资源、所有操作的失败（容量不足、配额不足、策略拒绝等会自动归类）。自动化调用多的环境量可能很大，可以在"范围与权限"一步设置排除规则。 |
+| 104 | 选项 | M8 AKS 升级与版本到期 |
+| 105 | 选项说明 | AKS 自动升级的计划和失败、Kubernetes 版本即将到期 / 已超出支持期。适合有 AKS 的客户。 |
+| 109 | 选项 | M9 Key Vault 到期提醒 |
+| 110 | 选项说明 | 证书、机密、密钥到期前 30 天和过期时提醒。为下一步选中的现有 Key Vault 建 Event Grid 订阅，部署人需要对这些 Key Vault 所在资源组有 Event Grid 写权限；以后新建的 Key Vault 按文档接入。 |
+| 114 | 选项 | M10 App Gateway 证书到期 |
+| 115 | 选项说明 | App Gateway 上直接上传、正在使用的证书（监听器证书、受信任根证书、受信任客户端证书）到期前 30 天、7 天各提醒一次，过期后每月一次。适合有 App Gateway 的客户；引用 Key Vault 的证书由 M9 负责。 |
+| 119 | 选项 | M11 AMR 维护提醒 |
+| 120 | 选项说明 | Azure Managed Redis 计划维护开始和结束时各发一张卡片。只对用了 Azure Managed Redis 的客户有用。在"范围与权限"一步选择的订阅里各建一条活动日志告警规则。 |
+| 125 | 校验提示 | 请至少选择一个告警模块 |
+| 133 | 步骤 | 飞书通知 |
+| 139 | label | 默认飞书 webhook |
+| 140 | label | 再次输入默认飞书 webhook（不显示） |
+| 145 | 校验提示 | 请输入飞书 / Lark 自定义机器人 webhook |
+| 150 | tooltip | 飞书群自定义机器人的 webhook 地址。没有在"按分类路由"里单独指定的告警都发到这里。 |
+| 158 | 说明框 | 想把不同告警发到不同的飞书群，就在下面对应的分类后面填上该群的 webhook，不填的发到上面的默认 webhook。ServiceHealth = M1 服务健康，Flash = M2 VM 平台事件，ResourceHealth = M3 资源健康，Metric = M4 指标，Quota = M5 配额，ScheduledEvent = M6 计划事件，ActivityFailure = M7 操作失败，AKS = M8 AKS，KeyVault = M9 Key Vault 到期提醒，AppGateway = M10 App Gateway 证书到期，AMR = M11 AMR 维护，SelfMonitor = 告警系统自检。点击查看完整说明和示例。 |
+| 165 | label | 按分类路由（可选） |
+| 166 | tooltip | 留空的分类发到默认 webhook。要把某个小类单独发到一个群，可以再加一行，例如 "Flash.HostFailure": "https://..."；完整分类名优先于模块前缀。[完整说明和示例](https://github.com/linkinchow/azure-alert#多个飞书群按分类路由) |
+| 172 | 校验提示 | 请输入 JSON 对象：键用英文双引号，最后一项后面不要加逗号 |
+| 178 | label | 重复告警降频（M3 资源健康、M7 操作失败、M1 计划内维护） |
+| 179 | 选项 | 开启（推荐） |
+| 180 | tooltip | 同一资源的同一告警（或同一个计划维护公告）反复出现时逐步降低提醒频率：24 小时内前 2 次照发，之后每天最多一次，7 天后每周一次，再 4 周后每月一次；连续 3 天没再出现就重新计数。会在中心资源组新建一个存储账户保存状态（不开放公网，只允许 Router 访问）。[说明](https://github.com/linkinchow/azure-alert/blob/main/docs/repeat-suppression.md) |
+| 188 | 选项 | 关闭 |
+| 212 | label | ARG 读取权限（Reader）授予方式 |
+| 213 | 选项 | 按订阅授予 |
+| 221 | 选项 | 不授予（部署后用 scripts/grant-reader-mg.sh 在管理组上授予） |
+| 226 | tooltip | Pull 模块（M1 / M2 / M5 / M6 / M8）需要对被监控的订阅有 Reader 权限。按订阅授予会在每个选中的订阅上授予；也可以部署后在管理组上统一授予。 |
+| 231 | label | 要告警的订阅（Pull 模块读取范围，授予 Reader） |
+| 240 | tooltip | 这些订阅会给告警托管身份授予 Reader，Pull 模块只读取这些订阅。 |
+| 245 | label | 排除的订阅（可选） |
+| 254 | tooltip | 在管理组上授权时，管理组下不想告警的订阅。 |
+| 259 | label | 部署 M3 / M4 / M7 / M11 告警规则的订阅 |
+| 268 | tooltip | M3 / M4 / M7 / M11 的告警规则会建在这些订阅里，监控整个订阅。 |
+| 273 | label | M7 排除规则（可选） |
+| 274 | tooltip | 命中任意一项的操作失败不发送。operations：操作名（不区分大小写）；errorCodes：错误码（区分大小写）；callers：调用方 UPN 或对象 ID（不区分大小写）。例如 {"operations": ["Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action"], "errorCodes": ["AuthorizationFailed"], "callers": []}。[说明](https://github.com/linkinchow/azure-alert/blob/main/docs/alert-catalog.md#8-m7-资源操作失败) |
+| 287 | label | M4 metric 规则的区域（逗号分隔，例如 eastus2,westus3） |
+| 292 | 校验提示 | 区域名用逗号分隔，例如 eastus2,westus3 |
+| 294 | tooltip | M4 指标规则按区域创建，多个区域用逗号分隔，例如 eastus2,westus3。 |
+| 299 | label | M4 CPU 告警阈值（%，5 分钟平均） |
+| 301 | tooltip | 平台 CPU 指标在部分规格上到不了 100%（实测 D2s_v5 最高 83.3%），建议 80。 |
+| 305 | 校验提示 | 1-100 的整数 |
+| 311 | label | M4 数据盘带宽使用率告警阈值（%，5 分钟平均） |
+| 322 | label | 首次运行静默（不推送历史事件） |
+| 324 | tooltip | 建议勾选：首次运行只记录当前已有的事件，不把历史事件一次性推进群。 |
+| 342 | label | 事件落地到 Log Analytics 自定义表 AzureAlertEvents_CL |
+| 344 | tooltip | 把标准事件同时写入 Log Analytics 自定义表 AzureAlertEvents_CL，便于以后统计和分析。会新建一个工作区。 |
+| 371 | 说明框 | 没有勾选 M9 Key Vault 到期提醒，这一步不需要填写，直接点"下一步"。 |
+| 380 | 说明框 | 选择要接入到期提醒的现有 Key Vault（列出当前账号能看到的所有订阅里的 Key Vault）。部署时会在每个选中的 Key Vault 上建一个事件订阅（<前缀>-kv-expiry），Event Grid 会在 Key Vault 所在资源组自动创建或复用它的系统主题，不改动 Key Vault 本身。部署人需要对这些资源组有 Event Grid 写权限（EventGrid Contributor 或 Contributor），没有权限的请不要勾选。以后新建的 Key Vault 用脚本或门户接入，点击查看说明。 |
+| 398 | label | 要接入的 Key Vault |
+| 403 | tooltip | 列出当前账号能看到的所有订阅里的 Key Vault，每项下方显示资源组和订阅 ID。可以搜索，也可以全选。 |
 
 ---
 

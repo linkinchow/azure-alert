@@ -8,24 +8,25 @@
 
 ## 模块（v1）
 
-| 模块 | 数据源 | 方式 | 默认 |
+| 模块 | 数据源 | 方式 | 默认勾选 |
 |---|---|---|---|
 | Core | — | 用户分配 MI、Router Logic App（Normalizer + 飞书卡片）、Action Group | 必选 |
-| M1 Service Health | ARG `servicehealthresources` | Pull，每分钟 | ✅ |
-| M2 Project Flash（VM / VMSS） | ARG `healthresourcechanges` | Pull，每分钟（VM、VMSS 各一个 Logic App） | ✅ |
-| M3 Resource Health（全资源类型） | Activity Log | 每个订阅一条 activity log alert（只通知不可用 / 降级，不发"已恢复"） | ✅ |
-| M4 Metric（VM CPU、数据盘带宽） | 平台指标 | 每个订阅 × 区域一条多资源 metric alert | ✅ |
-| M5 Quota（Compute） | ARG `quotaresources` | Pull，每 15 分钟 | ✅ |
-| M7 Activity 失败 | Activity Log | 每个订阅一条 activity log alert | ✅ |
-| M8 AKS 平台事件 | ARG `containerserviceeventresources` | Pull，每 5 分钟 | ✅ |
-| M9 Key Vault 到期提醒（证书 / 机密 / 密钥） | Key Vault 的 Event Grid 事件 | 每个 Key Vault 一个事件订阅，推送到 Router；见 [docs/keyvault-expiry.md](docs/keyvault-expiry.md) | 不选（需要额外权限） |
-| M10 App Gateway 证书到期 | ARG（解析 App Gateway 上传的证书） | Pull，每 6 小时；30 天、7 天各提醒一次，过期后每月一次 | 不选 |
-| M11 AMR 维护（Azure Managed Redis） | Activity Log | 每个订阅一条 activity log alert，维护开始 / 结束各一张卡片 | 不选 |
-| 重复告警降频 | — | M3 / M7 同一告警反复出现时逐步降频（每天 → 每周 → 每月），状态存在中心资源组的存储表里（不开放公网）；见 [docs/repeat-suppression.md](docs/repeat-suppression.md) | 开 |
+| M1 Service Health | ARG `servicehealthresources` | Pull，每分钟 | 否 |
+| M2 Project Flash（VM / VMSS） | ARG `healthresourcechanges` | Pull，每分钟（VM、VMSS 各一个 Logic App） | 否 |
+| M3 Resource Health（全资源类型） | Activity Log | 每个订阅一条 activity log alert（只通知不可用 / 降级，不发"已恢复"） | 否 |
+| M4 Metric（VM CPU、数据盘带宽） | 平台指标 | 每个订阅 × 区域一条多资源 metric alert | 否 |
+| M5 Quota（Compute） | ARG `quotaresources` | Pull，每 15 分钟 | 否 |
+| M6 Scheduled Events（需先决条件） | ARG `maintenanceresources` | Pull，每分钟 | 否 |
+| M7 Activity 失败 | Activity Log | 每个订阅一条 activity log alert | 否 |
+| M8 AKS 平台事件 | ARG `containerserviceeventresources` | Pull，每 5 分钟 | 否 |
+| M9 Key Vault 到期提醒（证书 / 机密 / 密钥） | Key Vault 的 Event Grid 事件 | 每个 Key Vault 一个事件订阅，推送到 Router；见 [docs/keyvault-expiry.md](docs/keyvault-expiry.md) | 否（需要额外权限） |
+| M10 App Gateway 证书到期 | ARG（解析 App Gateway 上传的证书） | Pull，每 6 小时；30 天、7 天各提醒一次，过期后每月一次 | 否 |
+| M11 AMR 维护（Azure Managed Redis） | Activity Log | 每个订阅一条 activity log alert，维护开始 / 结束各一张卡片 | 否 |
+| 重复告警降频 | — | M3 / M7 / M1 计划内维护同一告警反复出现时逐步降频（每天 → 每周 → 每月），状态存在中心资源组的存储表里（不开放公网）；见 [docs/repeat-suppression.md](docs/repeat-suppression.md) | 开 |
 | 自监控 | Logic App `RunsFailed` 指标 | 每个 workflow 一条 metric alert，分类为 `SelfMonitor` | 随 core / 模块部署 |
 | 数据落地（可选） | — | Log Analytics 自定义表 `AzureAlertEvents_CL`（DCR + Logs Ingestion API） | `sinkEnabled=false` |
 
-部署时可以只选部分模块：门户向导里在"告警模块"一步勾选；命令行用 `modules` 参数，见[命令行部署](#命令行部署)。以后要加模块或升级，见[添加、升级或删除模块](#添加升级或删除模块)。
+**所有告警模块默认都不勾选**，由客户按需选择：门户向导里在"告警模块"一步勾选（至少一个），每个模块的说明里写了适合什么情况；命令行用 `modules` 参数，见[命令行部署](#命令行部署)。以后要加模块或升级，见[添加、升级或删除模块](#添加升级或删除模块)。
 
 ## 目录
 
@@ -133,7 +134,7 @@ az deployment sub create -l eastus2 -n azure-alert -f main.bicep -p @deploy.loca
 | `amrMaintenance` | M11 AMR 维护（默认 `false`；规则建在 `pushSubscriptionIds` 的订阅里） |
 | `keyVaultExpiry` | M9 Key Vault 到期提醒（默认 `false`；要接入的现有 Key Vault 填在 `keyVaultIds`，见 [docs/keyvault-expiry.md](docs/keyvault-expiry.md)） |
 
-上面的例子不部署 M4 和 M7。不传 `modules` 时用默认值：M1～M8 部署，M9～M11 不部署。
+上面的例子不部署 M4 和 M7。**所有模块默认都不部署**：不传 `modules`（或模块写 `false`）时只部署核心组件（Router、托管身份、Action Group），不会有任何告警。
 
 **其他说明：**
 
@@ -241,7 +242,7 @@ az deployment sub create -l eastus2 -n azure-alert -f main.bicep -p @deploy.loca
 
 1. 再点一次本页顶部的 Deploy to Azure 按钮。
 2. 订阅、区域、**资源组名称、前缀**都填得和第一次一样。
-3. "告警模块"里勾选所有需要的模块。
+3. "告警模块"里**逐个勾选**所有需要的模块（默认都不勾；已部署的模块也要勾上，否则这次不会升级）。
 4. **重新填写默认飞书 webhook 和"按分类路由"**：这两项是加密参数，门户不会记住。"按分类路由"如果保留预填的空模板，原来分到各个群的告警会全部改发到默认群。
 5. 其他参数（订阅范围、M4 区域和阈值等）也按第一次的填写。
 

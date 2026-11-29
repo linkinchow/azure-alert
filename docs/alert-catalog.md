@@ -8,23 +8,23 @@
 
 ## 0. 总览
 
-| 模块 | 监控内容 | category（飞书卡片上的中文名） | 数据源 | 频率 / 时效 | 默认 |
+| 模块 | 监控内容 | category（飞书卡片上的中文名） | 数据源 | 频率 / 时效 | 默认勾选 |
 |---|---|---|---|---|---|
-| M1 Service Health | Azure 平台级事件：服务问题、计划维护、健康公告（含退役）、安全公告、账单 | `ServiceHealth.ServiceIssue` / `.PlannedMaintenance` / `.HealthAdvisory` / `.SecurityAdvisory` / `.Billing` | ARG `servicehealthresources`（`microsoft.resourcehealth/events`） | Pull，每 1 分钟查一次，回看 2h；每小时整点附近回看 24h | 开 |
-| M2 Project Flash | 单台 VM / VMSS 实例的平台事件（主机故障、硬件降级、热迁移、冻结、维护重启、崩溃、存储断连等） | `Flash.*`（9 类，其中 1 类默认关闭） | ARG `healthresourcechanges`（`microsoft.resourcehealth/resourceannotations` 的变更记录） | Pull，VM 和 VMSS 各一个 Logic App，每 1 分钟，回看同 M1 | 开 |
-| M3 Resource Health | **所有资源类型**的健康状态变为 不可用 / 降级（仅平台触发） | `ResourceHealth` | 活动日志 ResourceHealth 类别 → 订阅级 activity log alert | Push，近实时 | 开 |
-| M4 指标 | VM CPU 使用率、数据盘带宽使用率 | `Metric.VmCpu`、`Metric.DataDiskBandwidth` | Azure Monitor 平台指标 → 多资源 metric alert（每个区域一条规则） | Push，每 1 分钟评估，5 分钟平均 | 开（只覆盖 `metricRegions`，默认只有部署区域） |
-| M5 配额 | 计算配额使用率 ≥ 80 / 90 / 95% | `Quota.Compute` | ARG `quotaresources`（`microsoft.compute/locations/usages`） | Pull，每 15 分钟 | 开 |
-| M6 Scheduled Events | VM / VMSS 维护的**事前**通知（重启、重新部署、冻结、Spot 驱逐、实例终止） | `ScheduledEvent.Reboot` / `.Redeploy` / `.Freeze` / `.Preempt` / `.Terminate` | ARG `maintenanceresources`（`microsoft.maintenance/scheduledevents`） | Pull，每 1 分钟 | 默认开（需先满足先决条件，否则不会有事件） |
-| M7 操作失败 | **所有资源、所有操作**的失败（活动日志 level 为 Error / Critical） | `ActivityFailure.Capacity` / `.Quota` / `.Policy` / `.Other` | 活动日志 Administrative、level ∈ Error / Critical → activity log alert | Push（实测失败后约 6 分钟到达） | 开 |
-| M8 AKS | AKS 自动升级预告 / 失败 / 跳过；Kubernetes 版本到期 | `AKS.Upgrade`、`AKS.VersionEOL` | ARG `containerserviceeventresources`（`microsoft.containerservice/managedclusters/scheduledevents`） | Pull，每 5 分钟 | 开 |
-| M9 Key Vault 到期 | Key Vault 中证书、机密、密钥即将过期（到期前 30 天）和已过期 | `KeyVault.CertificateNearExpiry` / `.CertificateExpired` / `.SecretNearExpiry` / `.SecretExpired` / `.KeyNearExpiry` / `.KeyExpired` | Key Vault 的 Event Grid 事件 → 每个 Key Vault 一个事件订阅 → Router | Push（事件约 10 分钟内到达） | 关（需对 Key Vault 所在资源组有 Event Grid 写权限；接入说明见 [keyvault-expiry.md](keyvault-expiry.md)） |
-| M10 App Gateway 证书到期 | App Gateway 上直接上传、正在使用的证书（监听器证书、受信任根证书、受信任客户端证书）即将过期 / 已过期 | `AppGateway.CertExpiry` | ARG `resources`（解析证书数据） | Pull，每 6 小时 | 关 |
-| M11 AMR 维护 | Azure Managed Redis 计划维护开始 / 结束 | `AMR.Maintenance` | 活动日志 ResourceHealth 类别（资源类型 redisEnterprise）→ 订阅级 activity log alert | Push，分钟级 | 关 |
+| M1 Service Health | Azure 平台级事件：服务问题、计划维护、健康公告（含退役）、安全公告、账单 | `ServiceHealth.ServiceIssue` / `.PlannedMaintenance` / `.HealthAdvisory` / `.SecurityAdvisory` / `.Billing` | ARG `servicehealthresources`（`microsoft.resourcehealth/events`） | Pull，每 1 分钟查一次，回看 2h；每小时整点附近回看 24h | 否 |
+| M2 Project Flash | 单台 VM / VMSS 实例的平台事件（主机故障、硬件降级、热迁移、冻结、维护重启、崩溃、存储断连等） | `Flash.*`（9 类，其中 1 类默认关闭） | ARG `healthresourcechanges`（`microsoft.resourcehealth/resourceannotations` 的变更记录） | Pull，VM 和 VMSS 各一个 Logic App，每 1 分钟，回看同 M1 | 否 |
+| M3 Resource Health | **所有资源类型**的健康状态变为 不可用 / 降级（仅平台触发） | `ResourceHealth` | 活动日志 ResourceHealth 类别 → 订阅级 activity log alert | Push，近实时 | 否 |
+| M4 指标 | VM CPU 使用率、数据盘带宽使用率 | `Metric.VmCpu`、`Metric.DataDiskBandwidth` | Azure Monitor 平台指标 → 多资源 metric alert（每个区域一条规则） | Push，每 1 分钟评估，5 分钟平均 | 否（只覆盖 `metricRegions`，默认只有部署区域） |
+| M5 配额 | 计算配额使用率 ≥ 80 / 90 / 95% | `Quota.Compute` | ARG `quotaresources`（`microsoft.compute/locations/usages`） | Pull，每 15 分钟 | 否 |
+| M6 Scheduled Events | VM / VMSS 维护的**事前**通知（重启、重新部署、冻结、Spot 驱逐、实例终止） | `ScheduledEvent.Reboot` / `.Redeploy` / `.Freeze` / `.Preempt` / `.Terminate` | ARG `maintenanceresources`（`microsoft.maintenance/scheduledevents`） | Pull，每 1 分钟 | 否（需先满足先决条件，否则不会有事件） |
+| M7 操作失败 | **所有资源、所有操作**的失败（活动日志 level 为 Error / Critical） | `ActivityFailure.Capacity` / `.Quota` / `.Policy` / `.Other` | 活动日志 Administrative、level ∈ Error / Critical → activity log alert | Push（实测失败后约 6 分钟到达） | 否 |
+| M8 AKS | AKS 自动升级预告 / 失败 / 跳过；Kubernetes 版本到期 | `AKS.Upgrade`、`AKS.VersionEOL` | ARG `containerserviceeventresources`（`microsoft.containerservice/managedclusters/scheduledevents`） | Pull，每 5 分钟 | 否 |
+| M9 Key Vault 到期 | Key Vault 中证书、机密、密钥即将过期（到期前 30 天）和已过期 | `KeyVault.CertificateNearExpiry` / `.CertificateExpired` / `.SecretNearExpiry` / `.SecretExpired` / `.KeyNearExpiry` / `.KeyExpired` | Key Vault 的 Event Grid 事件 → 每个 Key Vault 一个事件订阅 → Router | Push（事件约 10 分钟内到达） | 否（需对 Key Vault 所在资源组有 Event Grid 写权限；接入说明见 [keyvault-expiry.md](keyvault-expiry.md)） |
+| M10 App Gateway 证书到期 | App Gateway 上直接上传、正在使用的证书（监听器证书、受信任根证书、受信任客户端证书）即将过期 / 已过期 | `AppGateway.CertExpiry` | ARG `resources`（解析证书数据） | Pull，每 6 小时 | 否 |
+| M11 AMR 维护 | Azure Managed Redis 计划维护开始 / 结束 | `AMR.Maintenance` | 活动日志 ResourceHealth 类别（资源类型 redisEnterprise）→ 订阅级 activity log alert | Push，分钟级 | 否 |
 | 自监控 | 告警系统自身的 Logic App 运行失败 | `SelfMonitor` | Logic App 指标 `RunsFailed` → metric alert | Push，每 5 分钟评估，15 分钟窗口 | 开（随 Core 和每个 Pull 模块一起部署） |
 | 兜底 | 客户自己把其他告警规则接到本方案的 Action Group 上 | `Metric.Other`、`LogAlert`、`Alert.Other`（客户自建的 Service Health 告警接进来会被丢弃，服务健康只以 M1 为准） | Common Alert Schema | Push | 只有客户自己接入时才会出现 |
 
-默认开关来自根目录 `main.bicep` 的 `modules` 参数（`serviceHealth / flash / resourceHealth / metric / quota / scheduledEvents / activityFailure / aks` 默认为 `true`；`keyVaultExpiry / appGatewayCert / amrMaintenance` 默认为 `false`）。
+所有告警模块默认都不勾选，由客户在部署向导里按需选择（至少一个），命令行部署在 `modules` 参数里写明要部署的模块（见 README）。
 
 ---
 

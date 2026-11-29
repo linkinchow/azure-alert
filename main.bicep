@@ -17,16 +17,16 @@ param tags object = {
   solution: 'azure-alert'
 }
 
-@description('Which modules to deploy.')
+@description('Which modules to deploy: set the wanted ones to true. Nothing is deployed by default except the core (Router, identity, Action Group). Keys: serviceHealth, flash, resourceHealth, metric, quota, scheduledEvents, activityFailure, aks, keyVaultExpiry, appGatewayCert, amrMaintenance.')
 param modules object = {
-  serviceHealth: true
-  flash: true
-  resourceHealth: true
-  metric: true
-  quota: true
-  scheduledEvents: true
-  activityFailure: true
-  aks: true
+  serviceHealth: false
+  flash: false
+  resourceHealth: false
+  metric: false
+  quota: false
+  scheduledEvents: false
+  activityFailure: false
+  aks: false
   keyVaultExpiry: false
   appGatewayCert: false
   amrMaintenance: false
